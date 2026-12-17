@@ -255,7 +255,7 @@
           "refId": "A"
         }
       ],
-      "title": "请求总数（时间范围）",
+      "title": "请求总数（范围）",
       "type": "stat"
     },
     {
@@ -316,7 +316,7 @@
           "refId": "A"
         }
       ],
-      "title": "业务请求速率（日志）",
+      "title": "业务请求速率",
       "type": "stat"
     },
     {
@@ -471,21 +471,20 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 7,
         "w": 12,
         "x": 0,
-        "y": 4
+        "y": 5
       },
       "id": 7,
       "options": {
         "legend": {
           "calcs": [
-            "max",
             "lastNotNull"
           ],
-          "displayMode": "table",
+          "displayMode": "list",
           "placement": "right",
-          "showLegend": true
+          "showLegend": false
         },
         "tooltip": {
           "mode": "multi",
@@ -533,19 +532,18 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 7,
         "w": 12,
         "x": 12,
-        "y": 4
+        "y": 5
       },
       "id": 8,
       "options": {
         "legend": {
           "calcs": [
-            "max",
             "lastNotNull"
           ],
-          "displayMode": "table",
+          "displayMode": "list",
           "placement": "right",
           "showLegend": true
         },
@@ -595,7 +593,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 12
+        "y": 13
       },
       "id": 9,
       "options": {
@@ -656,18 +654,17 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 12
+        "y": 21
       },
       "id": 10,
       "options": {
         "legend": {
           "calcs": [
-            "max",
             "lastNotNull"
           ],
-          "displayMode": "table",
+          "displayMode": "list",
           "placement": "right",
-          "showLegend": true
+          "showLegend": false
         },
         "tooltip": {
           "mode": "multi",
@@ -712,19 +709,18 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 7,
         "w": 12,
         "x": 0,
-        "y": 20
+        "y": 30
       },
       "id": 11,
       "options": {
         "legend": {
           "calcs": [
-            "max",
             "lastNotNull"
           ],
-          "displayMode": "table",
+          "displayMode": "list",
           "placement": "right",
           "showLegend": true
         },
@@ -771,19 +767,18 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 7,
         "w": 12,
-        "x": 12,
-        "y": 20
+        "x": 0,
+        "y": 37
       },
       "id": 12,
       "options": {
         "legend": {
           "calcs": [
-            "max",
             "lastNotNull"
           ],
-          "displayMode": "table",
+          "displayMode": "list",
           "placement": "right",
           "showLegend": true
         },
@@ -875,17 +870,17 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
-        "w": 8,
+        "h": 4,
+        "w": 24,
         "x": 0,
-        "y": 28
+        "y": 44
       },
       "id": 13,
       "options": {
         "colorMode": "background",
         "graphMode": "none",
         "justifyMode": "auto",
-        "orientation": "vertical",
+        "orientation": "horizontal",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -893,7 +888,7 @@
           "fields": "",
           "values": false
         },
-        "textMode": "auto"
+        "textMode": "value_and_name"
       },
       "targets": [
         {
@@ -966,19 +961,18 @@
         ]
       },
       "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 8,
-        "y": 28
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 37
       },
       "id": 14,
       "options": {
         "legend": {
           "calcs": [
-            "max",
             "lastNotNull"
           ],
-          "displayMode": "table",
+          "displayMode": "list",
           "placement": "right",
           "showLegend": true
         },
@@ -1050,16 +1044,15 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 28
+        "y": 49
       },
       "id": 15,
       "options": {
         "legend": {
           "calcs": [
-            "max",
             "lastNotNull"
           ],
-          "displayMode": "table",
+          "displayMode": "list",
           "placement": "right",
           "showLegend": true
         },
@@ -1147,9 +1140,9 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 16,
         "x": 0,
-        "y": 36
+        "y": 49
       },
       "id": 16,
       "options": {
@@ -1166,7 +1159,7 @@
         "sortBy": [
           {
             "desc": true,
-            "displayName": "Value"
+            "displayName": "值"
           }
         ]
       },
@@ -1229,10 +1222,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 7,
         "w": 12,
         "x": 12,
-        "y": 36
+        "y": 30
       },
       "id": 17,
       "options": {
@@ -1240,7 +1233,7 @@
           "calcs": [
             "lastNotNull"
           ],
-          "displayMode": "table",
+          "displayMode": "list",
           "placement": "right",
           "showLegend": true
         },
@@ -1322,8 +1315,8 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 0,
-        "y": 44
+        "x": 12,
+        "y": 13
       },
       "id": 18,
       "options": {
@@ -1389,8 +1382,8 @@
       "gridPos": {
         "h": 8,
         "w": 12,
-        "x": 12,
-        "y": 44
+        "x": 0,
+        "y": 21
       },
       "id": 19,
       "options": {
@@ -1422,6 +1415,62 @@
       ],
       "title": "各主机允许请求 Top 10",
       "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "description": "运行状态与核心流量指标。",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 20,
+      "panels": [],
+      "title": "总览",
+      "type": "row"
+    },
+    {
+      "collapsed": false,
+      "description": "目标主机排行，以及允许与被拒绝流量的对比。",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 12
+      },
+      "id": 21,
+      "panels": [],
+      "title": "主机与白名单",
+      "type": "row"
+    },
+    {
+      "collapsed": false,
+      "description": "代理错误、连接生命周期和 Exporter 采集状态。",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 29
+      },
+      "id": 22,
+      "panels": [],
+      "title": "错误与采集健康",
+      "type": "row"
+    },
+    {
+      "collapsed": false,
+      "description": "统计页原始值及未启用时的可选流量指标。",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 48
+      },
+      "id": 23,
+      "panels": [],
+      "title": "原始与可选数据",
+      "type": "row"
     }
   ],
   "refresh": "30s",
