@@ -54,7 +54,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 # port and then drops privileges itself through the `User`/`Group` directives.
 # The entrypoint uses su-exec to start the exporter as an unprivileged user.
 # ---------------------------------------------------------------------------
-FROM alpine:3.24
+FROM alpine:3.25
 
 # Alpine's CDN is unreachable from some locked down networks; see above.
 ARG APK_MIRROR=""
