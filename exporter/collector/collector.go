@@ -91,6 +91,7 @@ type Collector struct {
 	logRequests       *prometheus.Desc
 	logRequestsByHost *prometheus.Desc
 	logDenied         *prometheus.Desc
+	logDeniedByHost   *prometheus.Desc
 	logErrors         *prometheus.Desc
 
 	trafficReceived *prometheus.Desc
@@ -219,6 +220,10 @@ func New(stats StatsSource, logs LogSource, traffic TrafficSource, build BuildIn
 			namespace+"_log_denied_total",
 			"Number of refusals by reason (acl, filter, auth, connect_port, max_clients), from the log.",
 			[]string{"reason"}, nil),
+		logDeniedByHost: prometheus.NewDesc(
+			namespace+"_log_denied_by_host_total",
+			"Number of filter refusals by target host, from the log. Other denial reasons (acl, auth, connect_port, max_clients) do not carry a target host.",
+			[]string{"host", "reason"}, nil),
 		logErrors: prometheus.NewDesc(
 			namespace+"_log_errors_total",
 			"Number of internal failures by kind, from the log.",
@@ -241,7 +246,7 @@ func New(stats StatsSource, logs LogSource, traffic TrafficSource, build BuildIn
 		c.logLines, c.logReadBytes, c.logParseErrors, c.logUnknown, c.logEstablished,
 		c.logClientConns,
 		c.logClosed, c.logBadRequests, c.logStathost, c.logRequestEntity,
-		c.logRequests, c.logRequestsByHost, c.logDenied, c.logErrors,
+		c.logRequests, c.logRequestsByHost, c.logDenied, c.logDeniedByHost, c.logErrors,
 		c.trafficReceived, c.trafficSent,
 	}
 	return c
@@ -391,6 +396,9 @@ func (c *Collector) collectLogs(add func(*prometheus.Desc, prometheus.ValueType,
 	}
 	for reason, v := range lc.Denied {
 		add(c.logDenied, prometheus.CounterValue, float64(v), reason)
+	}
+	for host, v := range lc.DeniedByHost {
+		add(c.logDeniedByHost, prometheus.CounterValue, float64(v), host, "filter")
 	}
 	for kind, v := range lc.Errors {
 		add(c.logErrors, prometheus.CounterValue, float64(v), kind)

@@ -544,7 +544,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Top 10 target hosts by request rate. Cardinality is bounded by TINYPROXY_LOG_MAX_HOSTS (default 500), the surplus lands in host=\"__other__\".",
+      "description": "Top 10 target hosts by request rate. Includes requests later refused by the filter, because the request line is counted before the filter decision; see Top denied hosts for the filter-denied subset. Cardinality is bounded by TINYPROXY_LOG_MAX_HOSTS (default 500), the surplus lands in host=\"__other__\".",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1232,6 +1232,65 @@
         }
       ],
       "title": "Error counters",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "Top 10 target hosts by filter-denied request rate. Only filter refusals carry a target host in tinyproxy's log; ACL, auth, CONNECT-port and MaxClients refusals are counted in Denials by reason but cannot be attributed to a host.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 44
+      },
+      "id": 18,
+      "options": {
+        "legend": {
+          "calcs": [
+            "max",
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "topk(10, sum by (host) (rate(tinyproxy_log_denied_by_host_total{reason=\"filter\"}[$__rate_interval])))",
+          "legendFormat": "{{host}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Top denied hosts",
       "type": "timeseries"
     }
   ],

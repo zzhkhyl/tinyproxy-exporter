@@ -39,6 +39,7 @@ Tinyproxy 日志格式固定为 `级别(左对齐9) Mon DD HH:MM:SS.mmm [pid]: �
 | `tinyproxy_log_requests_total{method}` | counter | 按 HTTP 方法统计的代理请求数 |
 | `tinyproxy_log_requests_by_host_total{host}` | counter | 按目标主机统计的请求数 |
 | `tinyproxy_log_denied_total{reason}` | counter | 按原因统计的拒绝数：`acl`、`filter`、`auth`、`connect_port`、`max_clients` |
+| `tinyproxy_log_denied_by_host_total{host,reason}` | counter | 按目标主机统计的拒绝数；目前只有 `reason="filter"` 能从日志归属到 host |
 | `tinyproxy_log_bad_requests_total` | counter | 被拒绝的坏请求（400 / 未知方法） |
 | `tinyproxy_log_errors_total{type}` | counter | 内部错误：`client_closed`、`client_headers`、`server_headers`、`upstream_connect`、`upstream_missing`、`send_connect_response` |
 | `tinyproxy_log_stathost_requests_total` | counter | 统计页请求数（**不计入**上面的业务请求指标） |
@@ -50,6 +51,7 @@ Tinyproxy 日志格式固定为 `级别(左对齐9) Mon DD HH:MM:SS.mmm [pid]: �
 
 - `tinyproxy_log_client_connections_total` 统计**所有**被接受的客户端连接，包含统计页请求（与 tinyproxy 自身的 `STAT_OPEN` 口径一致）；要只看业务请求请用 `tinyproxy_log_requests_total`。
 - 日志里 `Request (file descriptor N): …` 只有在请求行被解析出来时才计数；`CONNECT` 方法的请求行形如 `CONNECT host:443 HTTP/1.1`，其 host 会被正确归类到 `requests_by_host`。
+- `tinyproxy_log_requests_by_host_total` **包含随后被 `Filter` 拒绝的请求**：请求行先于过滤判定写入日志。`tinyproxy_log_denied_by_host_total{reason="filter"}` 是其中的被拒子集；`requests_by_host - denied_by_host` 可以近似得到 filter 维度的放行数。`acl` 与 `max_clients` 在读取请求行之前就拒绝，没有目标 host，因此无法按 host 归属。
 
 ## Exporter 自身
 

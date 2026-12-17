@@ -95,6 +95,12 @@ func TestParseLogLineClassifiesRealTinyproxyMessages(t *testing.T) {
 			t.Fatalf("denied[%s] = %d, want 1 (%v)", reason, got, c.Denied)
 		}
 	}
+	if got := c.DeniedByHost["ads.example.net"]; got != 1 {
+		t.Fatalf("denied_by_host[ads.example.net] = %d, want 1 (%v)", got, c.DeniedByHost)
+	}
+	if _, ok := c.DeniedByHost["example.com"]; ok {
+		t.Fatalf("an allowed host must not appear in denied_by_host: %v", c.DeniedByHost)
+	}
 }
 
 func TestParseLogLineCountsMethods(t *testing.T) {
@@ -138,6 +144,30 @@ CONNECT   Oct 09 15:45:00.300 [1]: Request (file descriptor 4): GET http://a.exa
 	}
 	if got := c.RequestsByHost["a.example"]; got != 2 {
 		t.Fatalf("known host must keep being counted: %v", c.RequestsByHost)
+	}
+}
+
+func TestParseLogLineCountsFilterDenialsByHost(t *testing.T) {
+	log := `NOTICE    Oct 09 15:45:00.000 [1]: Proxying refused on filtered domain "Ads.Example.NET"
+NOTICE    Oct 09 15:45:00.100 [1]: Proxying refused on filtered domain "a.example"
+NOTICE    Oct 09 15:45:00.200 [1]: Proxying refused on filtered domain "b.example"
+NOTICE    Oct 09 15:45:00.300 [1]: Proxying refused on filtered domain "c.example"
+`
+	c := parseAll(t, log, ParseOptions{MaxHosts: 2})
+	if c.Denied["filter"] != 4 {
+		t.Fatalf("denied[filter] = %d, want 4", c.Denied["filter"])
+	}
+	if got := c.DeniedByHost["ads.example.net"]; got != 1 {
+		t.Fatalf("host must be lowercased: %v", c.DeniedByHost)
+	}
+	if got := c.DeniedByHost["a.example"]; got != 1 {
+		t.Fatalf("a.example = %d, want 1 (%v)", got, c.DeniedByHost)
+	}
+	if got := c.DeniedByHost[overflowHostLabel]; got != 2 {
+		t.Fatalf("overflow bucket = %d, want 2 (%v)", got, c.DeniedByHost)
+	}
+	if len(c.DeniedByHost) != 3 {
+		t.Fatalf("expected 2 hosts plus the overflow bucket, got %v", c.DeniedByHost)
 	}
 }
 

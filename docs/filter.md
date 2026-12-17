@@ -140,9 +140,12 @@ K8s 那份 ConfigMap 是逐文件挂载（`items` + `subPath`），所以要像 
 
 ```
 tinyproxy_log_denied_total{reason="filter"}
+tinyproxy_log_denied_by_host_total{reason="filter",host="example.com"}
 ```
 
-对应日志行是 `Proxying refused on filtered domain "..."`。启用过滤后拒绝率上升、`TinyproxyDenialSpike` 这类告警开始触发，是预期行为。
+对应日志行是 `Proxying refused on filtered domain "..."`，第二行按目标域名拆分。启用过滤后拒绝率上升、`TinyproxyDenialSpike` 这类告警开始触发，是预期行为。
+
+注意：`tinyproxy_log_requests_by_host_total` 也会包含这些被拒请求（请求行先于过滤判定写入日志），所以“Top request hosts”不等于“成功放行的目标”；它统计的是请求尝试。
 
 反过来，Stathost 被误过滤时不会体现在这个计数器上（请求根本没到代理的主流程），而是表现为：
 

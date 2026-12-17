@@ -26,6 +26,12 @@ var (
 	reEntityBytes = regexp.MustCompile(`^Read request entity of (\d+) bytes$`)
 	reClosedConn  = regexp.MustCompile(`^Closed connection between local client \(fd:\d+\) and remote client \(fd:\d+\)$`)
 
+	// src/reqs.c logs the target domain for filter refusals:
+	//   Proxying refused on filtered domain "example.com"
+	// This is the only denial message that carries the host, which is why
+	// DeniedByHost only covers filter refusals.
+	reFilteredDomain = regexp.MustCompile(`^Proxying refused on filtered domain "(.*)"$`)
+
 	// src/reqs.c:1658-1659 has two variants:
 	//   Connect (file descriptor %d): %s at [%s]
 	//   Connect (file descriptor %d): %s
@@ -94,6 +100,11 @@ type LogCounters struct {
 	// Denied counts refusals by reason: acl, filter, auth, connect_port,
 	// max_clients.
 	Denied map[string]uint64
+	// DeniedByHost counts filter refusals by target host. It is a subset of
+	// Denied["filter"]: only that message includes the domain, while ACL,
+	// auth, CONNECT-port and MaxClients refusals have no target host in the
+	// log.
+	DeniedByHost map[string]uint64
 	// BadRequests counts rejected requests.
 	BadRequests uint64
 	// Errors counts internal failures by kind.
@@ -115,6 +126,7 @@ func newLogCounters() LogCounters {
 		Requests:       make(map[string]uint64),
 		RequestsByHost: make(map[string]uint64),
 		Denied:         make(map[string]uint64),
+		DeniedByHost:   make(map[string]uint64),
 		Errors:         make(map[string]uint64),
 	}
 }
@@ -124,6 +136,7 @@ func (c LogCounters) clone() LogCounters {
 	out.Requests = cloneCounters(c.Requests)
 	out.RequestsByHost = cloneCounters(c.RequestsByHost)
 	out.Denied = cloneCounters(c.Denied)
+	out.DeniedByHost = cloneCounters(c.DeniedByHost)
 	out.Errors = cloneCounters(c.Errors)
 	return out
 }
@@ -173,6 +186,15 @@ func classifyLogMessage(msg string, c *LogCounters, opts ParseOptions) bool {
 		c.ClientConnections++
 		return true
 	}
+	// Checked before the prefix switch because this message carries the
+	// target host, unlike the other denial messages.
+	if m := reFilteredDomain.FindStringSubmatch(msg); m != nil {
+		c.Denied["filter"]++
+		if host := strings.TrimSpace(m[1]); host != "" {
+			c.DeniedByHost[boundedHost(strings.ToLower(host), c.DeniedByHost, opts.MaxHosts)]++
+		}
+		return true
+	}
 
 	switch {
 	case msg == "Request for the stathost.":
@@ -184,9 +206,6 @@ func classifyLogMessage(msg string, c *LogCounters, opts ParseOptions) bool {
 		return true
 	case strings.HasPrefix(msg, "Unauthorized connection from "):
 		c.Denied["acl"]++
-		return true
-	case strings.HasPrefix(msg, "Proxying refused on filtered "):
-		c.Denied["filter"]++
 		return true
 	case strings.HasPrefix(msg, "Failed auth attempt "):
 		c.Denied["auth"]++

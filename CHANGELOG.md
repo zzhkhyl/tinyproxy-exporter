@@ -7,6 +7,7 @@
 
 ### 新增
 
+- 新增 `tinyproxy_log_denied_by_host_total{host,reason}` 指标与 Grafana “Top denied hosts” 面板；目前只有 `reason="filter"` 能从日志归属到 host
 - 站点过滤（白名单）：`Filter` / `FilterType` / `FilterDefaultDeny`，**默认关闭**，按需启用，详见 [docs/filter.md](docs/filter.md)
 - 单文件 Kubernetes 清单 `k8s/tinyproxy.yaml`：Namespace / ConfigMap / Deployment / Service / ServiceMonitor / PrometheusRule
 - 开发测试（`docker-compose.dev.yml`）与生产（`docker-compose.yml`）两套独立 compose 配置
@@ -32,6 +33,7 @@
   - `tinyproxy/tinyproxy.conf` 的默认 `Allow` 从 `0.0.0.0/0` 收紧为 `127.0.0.1` 加三个私有网段（覆盖 Docker 网关 / Docker Desktop VM 地址）；K8s ConfigMap 仍保留 `0.0.0.0/0` 以便开箱可用，并注明按集群网段收紧
   - 接口流量统计不再需要 `network_mode: "service:tinyproxy"`，`eth0` 天然就是本容器的网卡
   - release workflow 只构建、发布一个镜像；镜像 tag 仍跟随仓库 `v*` tag，内置的上游 tinyproxy 版本写入 OCI label 与 `/etc/tinyproxy/VERSION`。旧的 `ghcr.io/<owner>/tinyproxy` 停止更新，已发布的 tag 保留
+- 明确 `tinyproxy_log_requests_by_host_total` 包含被 `Filter` 拒绝的请求尝试（请求行先于过滤判定写入日志），Grafana “Top request hosts” 面板文案同步
 - 站点过滤默认关闭（`Filter` / `FilterType` / `FilterDefaultDeny` 在 `tinyproxy.conf` 与 K8s ConfigMap 里均为注释状态）：一个代理镜像的开箱行为不应被硬编码域名清单限制
 - 镜像 tag 跟随手动打的 `v*` git tag，只保留精确版本（如 `:0.3.0`）与 `:latest`，不推 `{{major}}.{{minor}}` / `{{major}}` 浮动 tag
 - 内置的 tinyproxy 版本跟随基础镜像的 Alpine 仓库：构建前解析并校验，写入 OCI label 与 `/etc/tinyproxy/VERSION`，也出现在 `tinyproxy_stathost_info{version=...}` 指标里

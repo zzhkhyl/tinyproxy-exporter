@@ -175,7 +175,7 @@ Makefile 对应 `make up` / `make up-dev`（`down` / `down-dev`、`logs` / `logs
 | `TINYPROXY_LOG_PATH` | `/var/log/tinyproxy/tinyproxy.log` | 日志文件路径 |
 | `TINYPROXY_LOG_POLL_INTERVAL` | `1s` | 日志轮询间隔 |
 | `TINYPROXY_LOG_FROM_START` | `false` | `true` 时从文件开头读（会包含历史请求） |
-| `TINYPROXY_LOG_MAX_HOSTS` | `500` | `requests_by_host` 的 host 标签基数上限，超出归入 `host="__other__"` |
+| `TINYPROXY_LOG_MAX_HOSTS` | `500` | `requests_by_host` / `denied_by_host` 各自的 host 标签基数上限，超出归入 `host="__other__"` |
 | `TINYPROXY_TRAFFIC_INTERFACE` | 空 | 留空表示关闭接口流量采集 |
 | `TINYPROXY_TRAFFIC_INTERVAL` | `15s` | 接口流量采集周期 |
 

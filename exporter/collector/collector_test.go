@@ -138,6 +138,7 @@ func TestCollectorExportsEveryChannel(t *testing.T) {
 			Established:        1,
 			Closed:             1,
 			Denied:             map[string]uint64{"acl": 1, "max_clients": 3},
+			DeniedByHost:       map[string]uint64{"ads.example.net": 2},
 			BadRequests:        1,
 			Errors:             map[string]uint64{"upstream_connect": 1},
 			StathostRequests:   4,
@@ -211,6 +212,10 @@ func TestCollectorExportsEveryChannel(t *testing.T) {
 	}
 	if got := labeled(t, families, "tinyproxy_log_denied_total", map[string]string{"reason": "max_clients"}); got != 3 {
 		t.Errorf("log_denied_total{reason=max_clients} = %v, want 3", got)
+	}
+	if got := labeled(t, families, "tinyproxy_log_denied_by_host_total",
+		map[string]string{"host": "ads.example.net", "reason": "filter"}); got != 2 {
+		t.Errorf("log_denied_by_host_total{host=ads.example.net} = %v, want 2", got)
 	}
 	if got := labeled(t, families, "tinyproxy_log_errors_total", map[string]string{"type": "upstream_connect"}); got != 1 {
 		t.Errorf("log_errors_total = %v, want 1", got)
