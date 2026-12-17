@@ -186,12 +186,15 @@ func classifyLogMessage(msg string, c *LogCounters, opts ParseOptions) bool {
 		c.ClientConnections++
 		return true
 	}
-	// Checked before the prefix switch because this message carries the
-	// target host, unlike the other denial messages.
-	if m := reFilteredDomain.FindStringSubmatch(msg); m != nil {
+	// Keep counting every filter refusal even if the message format changes
+	// slightly; only parse the host when the domain is present (which is the
+	// only denial message that carries a target host).
+	if strings.HasPrefix(msg, "Proxying refused on filtered ") {
 		c.Denied["filter"]++
-		if host := strings.TrimSpace(m[1]); host != "" {
-			c.DeniedByHost[boundedHost(strings.ToLower(host), c.DeniedByHost, opts.MaxHosts)]++
+		if m := reFilteredDomain.FindStringSubmatch(msg); m != nil {
+			if host := strings.TrimSpace(m[1]); host != "" {
+				c.DeniedByHost[boundedHost(strings.ToLower(host), c.DeniedByHost, opts.MaxHosts)]++
+			}
 		}
 		return true
 	}

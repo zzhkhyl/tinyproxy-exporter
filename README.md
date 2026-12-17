@@ -5,46 +5,50 @@
 [![CI](https://github.com/zzhkhyl/tinyproxy-exporter/actions/workflows/ci.yml/badge.svg)](https://github.com/zzhkhyl/tinyproxy-exporter/actions/workflows/ci.yml)
 [![Release](https://github.com/zzhkhyl/tinyproxy-exporter/actions/workflows/release.yml/badge.svg)](https://github.com/zzhkhyl/tinyproxy-exporter/actions/workflows/release.yml)
 
-把 Tinyproxy 的运行数据以 Prometheus 格式暴露出来的一套可部署方案。**tinyproxy 与 exporter 运行在同一个容器里**：exporter 通过 `127.0.0.1:8888` 访问代理、读取同一个容器内的日志文件，因此启用来源白名单（`Allow`）时不再需要为 exporter 单独放行一个随容器重建而变化的随机 IP。
+English | [简体中文](README.zh-CN.md)
 
-- `Dockerfile` —— 合并镜像：静态编译的 Go exporter + Alpine 上 `apk add` 的 tinyproxy，由 `tini` + `entrypoint.sh` 监督两个进程。
-- `tinyproxy/` —— 镜像内使用的 `tinyproxy.conf`、机器可读的 `StatFile` 模板与过滤规则。
-- `exporter/` —— Go 编写的 Prometheus Exporter，通过**统计页抓取**与**日志增量解析**两条独立通道采集指标，在 `/metrics` 暴露。
-- `docker-compose.yml` / `docker-compose.dev.yml` —— 生产与开发测试两套单容器编排。
-- `k8s/`、`prometheus/`、`grafana/` —— 单文件 Kubernetes 清单、抓取示例与可直接导入的 Grafana 仪表盘。
+A deployable way to expose Tinyproxy runtime data as Prometheus metrics. **Tinyproxy and the exporter run in the same container**: the exporter reaches the proxy over `127.0.0.1:8888` and reads the proxy log from the same filesystem. With a source allowlist (`Allow`) enabled, there is no longer a random container IP to whitelist for the exporter.
 
-> 用于对齐解析规则的 `tinyproxy-master/`（上游源码副本，GPL-2.0）不参与构建，也不包含在本仓库中，见 [`.gitignore`](.gitignore)。
+- `Dockerfile` — combined image: a statically built Go exporter plus `apk add tinyproxy` on Alpine, supervised by `tini` and `entrypoint.sh`.
+- `tinyproxy/` — `tinyproxy.conf`, the machine-readable `StatFile` template and the filter rules used inside the image.
+- `exporter/` — the Go Prometheus exporter. It collects metrics through two independent channels (**StatHost scraping** and **incremental log parsing**) and serves them on `/metrics`.
+- `docker-compose.yml` / `docker-compose.dev.yml` — production and development compose files for the single container.
+- `k8s/`, `prometheus/`, `grafana/` — a single-file Kubernetes manifest, scrape example and an importable Grafana dashboard.
 
----
-
-## 特性
-
-- **两条独立采集通道**：统计页抓取与日志增量解析互不影响，任一失败只体现在 `tinyproxy_exporter_source_up{source}` 上，Exporter 不会退出。
-- **兼容三种统计页形态**：自定义 `StatFile` 模板、Alpine 自带的 HTML 表格、以及未配置 `StatFile` 时的硬编码页面。
-- **日志健壮**：自适应 `copytruncate` 与 `create` 两种轮转方式，容忍截断、半行与"Exporter 先于代理启动"的竞态。
-- **自抓取隔离**：Exporter 自己的统计页请求单列为 `tinyproxy_log_stathost_requests_total`，不污染业务请求指标。
-- **站点过滤（默认关闭）**：可选的 `Filter` 白名单与配套文档；默认不启用，避免一个代理镜像的开箱行为被硬编码域名清单限制。被拒请求计入 `tinyproxy_log_denied_total{reason="filter"}`。
-- **开箱可观测**：附 ServiceMonitor、PrometheusRule 告警规则，以及 17 个面板的 Grafana 仪表盘。
+> `tinyproxy-master/` (a local copy of the upstream sources, GPL-2.0) is only a parsing reference. It is not part of the build and is not checked in, see [`.gitignore`](.gitignore).
 
 ---
 
-## 架构
+## Highlights
+
+- **Two independent channels**: statistics-page scraping and log parsing do not depend on each other. A failure only appears in `tinyproxy_exporter_source_up{source}`; the exporter stays up.
+- **Three statistics-page formats**: the custom `StatFile` template, Alpine's built-in HTML table, and the hard-coded page used when no `StatFile` is configured.
+- **Robust log tailing**: handles both `copytruncate` and `create` rotation, truncation, partial lines and the "exporter starts before the proxy" race.
+- **Self-scrape isolation**: the exporter's own StatHost requests are counted separately in `tinyproxy_log_stathost_requests_total` and never pollute business request metrics.
+- **Site filtering (off by default)**: an optional `Filter` allowlist with documentation; disabled by default so a proxy image does not hard-code a domain list. Filtered requests are exported as `tinyproxy_log_denied_total{reason="filter"}`.
+- **Per-host denials**: `tinyproxy_log_denied_by_host_total{host,reason}` records filter denials per target host.
+- **Optional interface traffic**: reading `/proc/net/dev` gives container-level byte rates when the exporter shares tinyproxy's network namespace (which the combined image does).
+- **Observability out of the box**: ServiceMonitor, PrometheusRule alerts and a 19-panel Grafana dashboard.
+
+---
+
+## Architecture
 
 ```mermaid
 flowchart LR
-  subgraph C["tinyproxy-exporter 容器（同一网络命名空间）"]
+  subgraph C["tinyproxy-exporter container (same network namespace)"]
     TPX["tinyproxy -d :8888"]
     LOGF[("tinyproxy.log 0644")]
-    STATF["statpage.txt 模板"]
-    ST["统计页采集器"]
-    LP["日志 tail 解析器"]
-    TF["接口流量采集（可选）"]
-    SN["指标快照"]
-    CO["Prometheus Collector"]
+    STATF["statpage.txt template"]
+    ST["statistics scraper"]
+    LP["log tail parser"]
+    TF["interface traffic (optional)"]
+    SN["metrics snapshot"]
+    CO["Prometheus collector"]
     STATF --> TPX
     TPX --> LOGF
     ST -->|"loopback GET http://tinyproxy.stats/"| TPX
-    LP -->|"读取同一文件系统"| LOGF
+    LP -->|"same filesystem"| LOGF
     ST --> SN
     LP --> SN
     TF --> SN
@@ -54,138 +58,140 @@ flowchart LR
   PROM --> GRAF["Grafana"]
 ```
 
-两条通道互相独立：任一通道失败都只在对应的 `tinyproxy_exporter_source_up{source}` 上体现，不影响另一条通道，也不会让 Exporter 退出。
+The two channels are independent. A failure in one is reflected in `tinyproxy_exporter_source_up{source}` without affecting the other, and never exits the exporter.
 
 ---
 
-## 快速开始
+## Quick start
 
-两套 compose 配置：生产用 `docker-compose.yml`（拉取 GHCR 上的 `latest` 镜像），开发测试用 `docker-compose.dev.yml`（在本地构建镜像）。
+There are two compose configurations: `docker-compose.yml` for production (pulls the `latest` image from GHCR) and `docker-compose.dev.yml` for local development (builds the image locally).
 
-不打算用 compose 的话，也可以单独取镜像或安装二进制（`<owner>` 为仓库所属账号）：
+You can also pull the image directly (`<owner>` is the repository owner), or build the binary from `exporter/` with `make build`:
 
 ```bash
 docker pull ghcr.io/<owner>/tinyproxy-exporter:latest
-go install github.com/zzhkhyl/tinyproxy-exporter@latest
 ```
 
-compose 的最短路径：
+Shortest compose path:
 
 ```bash
-# 生产：拉取镜像并启动
+# Production: pull and start
 docker compose up -d
 
-# 开发测试：本地构建并启动
+# Development: build and start locally
 docker compose -f docker-compose.dev.yml up -d --build
 
-# 使用代理（示例：走代理访问一个地址）
+# Use the proxy
 curl -x http://127.0.0.1:8888 http://example.com/
 
-# 直接查看 Tinyproxy 的统计页（必须经代理请求）
+# Open the tinyproxy StatHost page (must go through the proxy)
 curl -s -x http://127.0.0.1:8888 http://tinyproxy.stats/
 
-# 查看指标与健康状态
+# Inspect metrics and health
 curl -s http://127.0.0.1:9119/metrics | grep '^tinyproxy'
 curl -s http://127.0.0.1:9119/healthz
 ```
 
-两套配置的取舍见下文[开发测试与生产部署](#开发测试与生产部署)。
-
-如果构建主机访问不了 `dl-cdn.alpinelinux.org` 或 `proxy.golang.org`（例如只有 IPv6 解析、或纯内网），把镜像源指到可用地址即可（只影响本地构建的开发测试配置）：
+If the build host cannot reach `dl-cdn.alpinelinux.org` or `proxy.golang.org` (for example an IPv6-only or offline network), point the build at a working mirror. This only affects local development builds:
 
 ```bash
 cp .env.example .env
-# 编辑 .env：
+# Edit .env:
 #   APK_MIRROR=https://mirrors.aliyun.com/alpine
 #   GOPROXY=https://mirrors.aliyun.com/goproxy,direct
 docker compose -f docker-compose.dev.yml up -d --build
 ```
 
-同样的参数也可用于 Makefile：`make images APK_MIRROR=... GOPROXY=...`。
+The same arguments work with the Makefile: `make images APK_MIRROR=... GOPROXY=...`.
 
 ---
 
-## 开发测试与生产部署
+## Development vs production deployment
 
-仓库里有三套等价的部署方式，它们都使用同一个合并镜像 `ghcr.io/<owner>/tinyproxy-exporter`（`<owner>` 即仓库所属账号）：
+All three deployment options use the same combined image, `ghcr.io/<owner>/tinyproxy-exporter` (`<owner>` is the repository owner):
 
-| 配置 | 用途 | 镜像 |
+| File | Purpose | Image |
 | --- | --- | --- |
-| `docker-compose.yml` | 生产部署 | GHCR `latest`，`pull_policy: always` 每次重新拉取 |
-| `docker-compose.dev.yml` | 开发测试 | 本地 `build:`（`up --build` 即时生效） |
-| `k8s/tinyproxy.yaml` | Kubernetes 部署 | GHCR `latest`，`imagePullPolicy: Always` |
+| `docker-compose.yml` | Production | GHCR `latest`, `pull_policy: always` |
+| `docker-compose.dev.yml` | Development | Local `build:` (`up --build` picks up changes) |
+| `k8s/tinyproxy.yaml` | Kubernetes | GHCR `latest`, `imagePullPolicy: Always` |
 
-`latest` 由 [`.github/workflows/release.yml`](.github/workflows/release.yml) 在打 tag 时发布，见[发布镜像到 GHCR](#发布镜像到-ghcr)。
+`latest` is published by [`.github/workflows/release.yml`](.github/workflows/release.yml) when a tag is pushed; see [Publishing to GHCR](#publishing-to-ghcr).
 
-两套 compose 的差异：
+Differences between the compose files:
 
-| 维度 | 生产 `docker-compose.yml` | 开发测试 `docker-compose.dev.yml` |
+| Aspect | Production `docker-compose.yml` | Development `docker-compose.dev.yml` |
 | --- | --- | --- |
-| 服务定义 | `image: …:latest` + `pull_policy: always`，不在本机构建；设 `restart: unless-stopped`、`mem_limit`/`cpus` 与日志轮转上限 | `build:` 指向本地 Dockerfile，`up --build` 即时打包；不设资源与日志上限 |
-| 网络配置 | 端口只绑回环（`TINYPROXY_BIND` / `EXPORTER_BIND` 默认 `127.0.0.1`），代理不默认暴露到公网 | 端口绑 `0.0.0.0`，便于从局域网或同级容器调试 |
-| 数据卷 | 命名卷 `tinyproxy-logs`，日志随 compose 项目持久化；另以 `${TINYPROXY_CONF}` 只读挂载覆盖镜像内的默认配置 | 绑定挂载 `./data/logs`（宿主机可直接 `tail -f`）与 `./tinyproxy/tinyproxy.conf`，改完重启容器即生效 |
-| 环境变量 | `LOG_LEVEL=info`、`TINYPROXY_LOG_FROM_START=false`（只统计启动之后的请求，避免重启时把历史日志回放成尖峰） | `LOG_LEVEL=debug`、`TINYPROXY_LOG_FROM_START=true`（从头解析既有日志，便于验证日志分类器） |
-| 项目标识 | `name: tinyproxy` | `name: tinyproxy-dev`（网络与卷都不与生产冲突，两套可共存） |
+| Service definition | `image: …:latest` + `pull_policy: always`; `restart: unless-stopped`, `mem_limit`/`cpus` and log rotation limits | `build:` points at the local Dockerfile (`up --build`); no resource or log limits |
+| Networking | Host ports bind loopback only (`TINYPROXY_BIND` / `EXPORTER_BIND` default to `127.0.0.1`) | Host ports bind `0.0.0.0` for LAN/debugging |
+| Volumes | Named volume `tinyproxy-logs`; `${TINYPROXY_CONF}` is mounted read-only to override the built-in config | Bind mounts `./data/logs` (easy `tail -f` on the host) and `./tinyproxy/tinyproxy.conf` |
+| Environment | `LOG_LEVEL=info`, `TINYPROXY_LOG_FROM_START=false` (only count requests after startup) | `LOG_LEVEL=debug`, `TINYPROXY_LOG_FROM_START=true` (parse existing logs while testing the classifier) |
+| Compose project | `name: tinyproxy` | `name: tinyproxy-dev` (isolated networks and volumes) |
 
-两套默认都映射宿主机 `8888` / `9119`，需要同时运行时给其中一套换端口：
+Both bind host ports `8888` and `9119` by default. To run them side by side, change the ports for one of them:
 
 ```bash
 TINYPROXY_PORT=8889 EXPORTER_PORT=9120 \
   docker compose -f docker-compose.dev.yml up -d --build
 ```
 
-Makefile 对应 `make up` / `make up-dev`（`down` / `down-dev`、`logs` / `logs-dev` 同理）。
+The Makefile equivalents are `make up` / `make up-dev` (and `down` / `down-dev`, `logs` / `logs-dev`).
 
 ---
 
-## 端点
+## Endpoints
 
-| 端口 / 路径 | 说明 |
+| Port / path | Description |
 | --- | --- |
-| `8888` (tinyproxy) | HTTP 代理端口；请求 `Host: tinyproxy.stats` 会返回统计页 |
-| `9119/metrics` | Prometheus 文本格式指标（含 `go_*`、`process_*` 运行时指标） |
-| `9119/healthz` | 各数据源状态 JSON；至少一个数据源健康返回 `200`，全部不可用返回 `503` |
-| `9119/` | 简单说明页 |
+| `8888` (tinyproxy) | HTTP proxy port; a request with `Host: tinyproxy.stats` returns the statistics page |
+| `9119/metrics` | Prometheus text metrics, including `go_*` and `process_*` runtime metrics |
+| `9119/healthz` | Per-source health JSON; returns `200` when at least one source is healthy and `503` when every source is down |
+| `9119/` | Small landing page |
 
 ---
 
-## 指标
+## Metrics
 
-分四组：StatHost 统计页、日志解析、Exporter 自身、可选的接口流量。
+There are four groups: StatHost statistics, log parsing, exporter self-metrics and optional interface traffic.
 
-完整清单（指标名、类型、标签，以及两个容易混淆的口径说明）见 [`docs/metrics.md`](docs/metrics.md)。
+The full list (names, types, labels and important semantic notes) is in [`docs/metrics.md`](docs/metrics.md).
+
+Two useful distinctions:
+
+- `tinyproxy_log_requests_by_host_total{host}` counts every request line parsed from the log, including requests that the `Filter` later rejects.
+- `tinyproxy_log_denied_by_host_total{host,reason}` is the per-host subset of filter refusals (`reason="filter"` in the current version).
 
 ---
 
-## 配置
+## Configuration
 
-全部通过环境变量配置（12-factor），完整清单与默认值见 [`.env.example`](.env.example)。
+Everything is configured through environment variables (12-factor). The complete list with defaults is in [`.env.example`](.env.example).
 
-| 变量 | 默认值 | 说明 |
+| Variable | Default | Description |
 | --- | --- | --- |
-| `EXPORTER_LISTEN_ADDRESS` | `:9119` | Exporter 监听地址 |
-| `EXPORTER_METRICS_PATH` | `/metrics` | 指标路径 |
-| `LOG_LEVEL` | `info` | `debug`/`info`/`warn`/`error` |
-| `TINYPROXY_STATS_ENABLED` | `true` | 是否启用统计页通道 |
-| `TINYPROXY_PROXY_URL` | `http://127.0.0.1:8888` | 代理地址（统计页请求经此发出）；合并镜像内走 loopback |
-| `TINYPROXY_STATS_HOST` | `tinyproxy.stats` | 必须与 `tinyproxy.conf` 的 `StatHost` 一致 |
-| `TINYPROXY_STATS_INTERVAL` | `15s` | 统计页抓取周期 |
-| `TINYPROXY_STATS_TIMEOUT` | `5s` | 统计页抓取超时 |
-| `TINYPROXY_LOG_ENABLED` | `true` | 是否启用日志通道 |
-| `TINYPROXY_LOG_PATH` | `/var/log/tinyproxy/tinyproxy.log` | 日志文件路径 |
-| `TINYPROXY_LOG_POLL_INTERVAL` | `1s` | 日志轮询间隔 |
-| `TINYPROXY_LOG_FROM_START` | `false` | `true` 时从文件开头读（会包含历史请求） |
-| `TINYPROXY_LOG_MAX_HOSTS` | `500` | `requests_by_host` / `denied_by_host` 各自的 host 标签基数上限，超出归入 `host="__other__"` |
-| `TINYPROXY_TRAFFIC_INTERFACE` | 空 | 留空表示关闭接口流量采集 |
-| `TINYPROXY_TRAFFIC_INTERVAL` | `15s` | 接口流量采集周期 |
+| `EXPORTER_LISTEN_ADDRESS` | `:9119` | Exporter listen address |
+| `EXPORTER_METRICS_PATH` | `/metrics` | Metrics path |
+| `LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
+| `TINYPROXY_STATS_ENABLED` | `true` | Enable the statistics-page channel |
+| `TINYPROXY_PROXY_URL` | `http://127.0.0.1:8888` | Proxy address used for statistics-page requests (loopback inside the combined image) |
+| `TINYPROXY_STATS_HOST` | `tinyproxy.stats` | Must match `StatHost` in `tinyproxy.conf` |
+| `TINYPROXY_STATS_INTERVAL` | `15s` | Statistics-page scrape interval |
+| `TINYPROXY_STATS_TIMEOUT` | `5s` | Statistics-page scrape timeout |
+| `TINYPROXY_LOG_ENABLED` | `true` | Enable the log channel |
+| `TINYPROXY_LOG_PATH` | `/var/log/tinyproxy/tinyproxy.log` | Log file path |
+| `TINYPROXY_LOG_POLL_INTERVAL` | `1s` | Log polling interval |
+| `TINYPROXY_LOG_FROM_START` | `false` | `true` reads from the start of the file (may include historical requests) |
+| `TINYPROXY_LOG_MAX_HOSTS` | `500` | Host label cardinality bound for both `requests_by_host` and `denied_by_host`; overflow goes to `host="__other__"` |
+| `TINYPROXY_TRAFFIC_INTERFACE` | empty | Interface name to poll for traffic; empty disables it |
+| `TINYPROXY_TRAFFIC_INTERVAL` | `15s` | Interface traffic polling interval |
 
-> 以上是 Exporter 自己的环境变量。tinyproxy 自身的配置（`Allow`、`Filter` 等）在 `tinyproxy/tinyproxy.conf` 里；站点过滤的说明见 [`docs/filter.md`](docs/filter.md)。
+> These are exporter settings. tinyproxy settings (`Allow`, `Filter`, etc.) live in `tinyproxy/tinyproxy.conf`; see [`docs/filter.md`](docs/filter.md) for site filtering. The container entrypoint also understands `TINYPROXY_LOG_DIR`, `TINYPROXY_LOG_FILE`, `TINYPROXY_RUN_USER` and `TINYPROXY_RUN_GROUP`.
 
 ---
 
 ## Prometheus
 
-示例见 [`prometheus/prometheus.yml`](prometheus/prometheus.yml)：
+Example scrape config: [`prometheus/prometheus.yml`](prometheus/prometheus.yml):
 
 ```yaml
 scrape_configs:
@@ -194,7 +200,7 @@ scrape_configs:
       - targets: ["tinyproxy-exporter:9119"]
 ```
 
-推荐告警：
+Recommended alerts:
 
 ```yaml
 - alert: TinyproxyUnobservable
@@ -208,221 +214,232 @@ scrape_configs:
   for: 10m
 ```
 
-**注意**：容器健康检查探测的是 Exporter 本身（`/metrics`），不代表 tinyproxy 正常；tinyproxy 的状态请用 `tinyproxy_up` / `tinyproxy_exporter_source_up` 判断。tinyproxy 进程崩溃会让整个容器退出（见[运维注意事项](docs/operations.md)），此时指标会消失，应由 Prometheus 的 `up` 告警兜底。`/healthz` 在全部数据源不可用时会返回 503。
+**Note**: the container health check probes the exporter itself (`/metrics`), not tinyproxy. Use `tinyproxy_up` / `tinyproxy_exporter_source_up` for tinyproxy health. If the tinyproxy process exits, the whole container exits (see [Operations](docs/operations.md)); its metrics disappear and a Prometheus `up` alert should cover that case. `/healthz` returns `503` when every source is unavailable.
 
 ---
 
 ## Kubernetes
 
-[`k8s/tinyproxy.yaml`](k8s/tinyproxy.yaml) 是自包含的单文件清单，一条命令部署：
+[`k8s/tinyproxy.yaml`](k8s/tinyproxy.yaml) is a self-contained single-file manifest:
 
 ```bash
 kubectl apply -f k8s/tinyproxy.yaml
 ```
 
-内含 Namespace、ConfigMap（`tinyproxy.conf`）、Deployment（单容器同时运行 tinyproxy 与 Exporter）、两个 Service（`tinyproxy:8888`、`tinyproxy-exporter:9119`），以及需要 Prometheus Operator CRD 的 ServiceMonitor 与 PrometheusRule。
+It contains a Namespace, ConfigMap (`tinyproxy.conf`), a single-container Deployment running both tinyproxy and the exporter, two Services (`tinyproxy:8888`, `tinyproxy-exporter:9119`), plus a ServiceMonitor and PrometheusRule that require Prometheus Operator CRDs.
 
-**注意**：
+**Notes**:
 
-- 镜像取自 GHCR 的 `ghcr.io/<owner>/tinyproxy-exporter:latest`（`<owner>` 即仓库所属账号），并配 `imagePullPolicy: Always`（`latest` 会随发布移动，必须每次重新拉取）。包需为 Public，否则要在集群里配置 `imagePullSecrets`；私有化部署可改成内网 registry 地址；本地调试可临时换回 `tinyproxy-exporter:local`（先 `kind load docker-image` / `minikube image load`）。
-- 文件末尾的 ServiceMonitor 与 PrometheusRule 依赖 Prometheus Operator CRD（kube-prometheus-stack 等）。没有 CRD 时把最后两个文档删掉再 apply，Prometheus 会改用 Pod 上的 `prometheus.io/scrape` 注解发现指标。
-- 若 Prometheus CR 限制了 `serviceMonitorSelector` / `ruleSelector`，需给两个监控对象的 `metadata.labels` 补上匹配标签（例如 `release: kube-prometheus-stack`）；此外，当 Prometheus 与 ServiceMonitor 不在同一命名空间时，还需让 `serviceMonitorNamespaceSelector` 覆盖 `tinyproxy`。
-- ConfigMap 以 `subPath` 挂载，改动不会自动进入运行中的 Pod：`kubectl rollout restart deployment/tinyproxy -n tinyproxy`。
-- 日志卷是 `emptyDir`，Pod 重建即清空，Exporter 的日志类计数随之从零开始（Prometheus 按 counter reset 处理）。需要日志留存请改用 PVC。
-- 改动 `StatHost` / `StatFile` / `LogFile` / `LogLevel` 时，必须与同一容器里的 `TINYPROXY_STATS_HOST` / `TINYPROXY_LOG_PATH` 保持同步，否则统计页或日志指标会静默失效。
-- ConfigMap 里的 `Allow` 只需固定放行 `127.0.0.1`（exporter 与探针都在容器内），不再需要为每次重建都变化的 Pod IP 维护白名单；集群客户端网段按实际情况添加。
+- The image is `ghcr.io/<owner>/tinyproxy-exporter:latest` (`<owner>` is the repository owner) with `imagePullPolicy: Always`. Make the package public or configure `imagePullSecrets`; point the image at an internal registry if needed. For local testing, use `tinyproxy-exporter:local` after `kind load docker-image` / `minikube image load`.
+- The ServiceMonitor and PrometheusRule at the end of the file need Prometheus Operator CRDs (e.g. kube-prometheus-stack). Without them, remove those two documents; Prometheus can discover the Pod through its `prometheus.io/scrape` annotations.
+- If the Prometheus CR restricts `serviceMonitorSelector` / `ruleSelector`, add matching labels (for example `release: kube-prometheus-stack`) to both monitoring objects. If Prometheus and the ServiceMonitor are in different namespaces, also configure `serviceMonitorNamespaceSelector` for `tinyproxy`.
+- The ConfigMap is mounted with `subPath`, so edits do not reach a running Pod automatically: `kubectl rollout restart deployment/tinyproxy -n tinyproxy`.
+- The log volume is an `emptyDir`. It is cleared when the Pod is recreated and log-derived counters restart from zero (Prometheus treats this as a counter reset). Use a PVC if logs must be retained.
+- Changes to `StatHost` / `StatFile` / `LogFile` / `LogLevel` must stay in sync with `TINYPROXY_STATS_HOST` / `TINYPROXY_LOG_PATH` in the same container; otherwise the statistics or log metrics fail silently.
+- In the ConfigMap, `Allow 127.0.0.1` is sufficient for the exporter and probes because they run inside the same container; add the cluster client subnets you need.
 
 ---
 
 ## Grafana
 
-导入 [`grafana/dashboard.json`](grafana/dashboard.json)：Grafana → Dashboards → New → Import → 上传 JSON，选择对应的 Prometheus 数据源即可（面板使用 `DS_PROMETHEUS` 数据源变量，导入时会提示选择）。
+Import [`grafana/dashboard.json`](grafana/dashboard.json): Grafana → Dashboards → New → Import → upload the JSON and select the Prometheus data source when prompted (the panels use the `DS_PROMETHEUS` variable).
 
-面板包含：可观测性总览、打开连接数、请求速率（总量/按方法/按主机 Top10）、拒绝与错误分类、连接生命周期、日志解析健康度、Exporter 数据源状态、接口流量（可选）、统计页原始字段表格。
+The dashboard has 19 panels grouped into four sections:
+
+- **Overview**: availability, KPI cards, connection trend and requests by HTTP method
+- **Hosts & allowlist**: top request hosts, top denied hosts, allowed requests per host and denials by reason
+- **Errors & ingestion health**: proxy errors, connection lifecycle, error rates, log parsing health and exporter source status
+- **Raw & optional data**: raw statistics page fields and optional interface traffic
+
+All timeseries legends are placed on the right; single-series panels hide their legend. The Top 10 host panels use compact right-side legends and a `lastNotNull` calculation so long hostnames do not squeeze the plot.
 
 ---
 
-## 数据来源
+## Data sources
 
-- **统计页**：经代理请求 `http://tinyproxy.stats/`（`StatHost`），取得 5 个进程内计数。
-- **日志**：tail `tinyproxy.log`，分类出请求、拒绝、错误等计数。
-- **接口流量**（可选）：读 `/proc/net/dev`。合并镜像里 Exporter 与代理共享网络命名空间，开启后 `eth0` 的计数即本容器的收发量（含 Prometheus 抓取 `/metrics` 本身）。
+- **Statistics page**: request `http://tinyproxy.stats/` through the proxy (`StatHost`) to obtain the five in-process counters.
+- **Log**: tail `tinyproxy.log` and classify requests, refusals and errors.
+- **Interface traffic (optional)**: read `/proc/net/dev`. In the combined image the exporter shares tinyproxy's network namespace, so the interface counters describe the container's traffic (including Prometheus scraping `/metrics`).
 
-tinyproxy 本身不统计任何字节数。能拿到什么、拿不到什么，以及接入机制的细节（日志级别、文件权限、自抓取隔离等）见：
+tinyproxy itself does not track or log byte counts. What is available, what is not, and the integration details (log level, file permissions, self-scrape isolation) are documented in:
 
-| 文档 | 内容 |
+| Document | Contents |
 | --- | --- |
-| [`docs/integration.md`](docs/integration.md) | Exporter 如何接入 tinyproxy |
-| [`docs/traffic.md`](docs/traffic.md) | 流量统计：能给什么、不能给什么 |
+| [`docs/integration.md`](docs/integration.md) | How the exporter integrates with tinyproxy |
+| [`docs/traffic.md`](docs/traffic.md) | Traffic statistics: what is and is not possible |
 
 ---
 
-## 常见问题
+## FAQ
 
-**为什么拿不到流量字节数？**
-tinyproxy 本身不统计、也不记录任何字节，统计页模板里也没有可用的字节字段。两条替代路径见 [docs/traffic.md](docs/traffic.md)。
+**Why are byte counts unavailable?**
+tinyproxy does not count or log any bytes, and the statistics-page template has no byte field. See [docs/traffic.md](docs/traffic.md) for the two alternatives.
 
-**为什么 tinyproxy 和 Exporter 合并成一个容器？**
-两个原因。其一是日志：Exporter 必须读代理同一个文件系统的日志。其二是白名单：启用 `Allow` 后，双容器里的 Exporter 会以一个随重建变化的容器 IP 出现，必须反复调整允许列表；合并后 Exporter 走 `127.0.0.1:8888`，`Allow 127.0.0.1` 永久有效。代价是两个进程共用一个重启单元：任一进程退出，容器随之退出并由编排系统重启。
+**Why are tinyproxy and the exporter merged into one container?**
+Two reasons. First, the exporter must read the proxy log from the same filesystem. Second, with separate containers and an `Allow` allowlist, the exporter appears as a container IP that changes on every recreate. In the combined container the exporter uses `127.0.0.1:8888`, so `Allow 127.0.0.1` is permanently valid. The trade-off is a shared restart unit: if either process exits, the container exits and is restarted by the orchestrator.
 
-**健康检查为什么探 `/metrics` 而不是 `/healthz`？**
-`/healthz` 在数据源不可用时返回 503，拿它当存活探针会把 Pod 踢出 Endpoints，反而丢掉"tinyproxy 不可观测"这个信号。`/metrics` 始终返回 200。
+**Why does the health check probe `/metrics` instead of `/healthz`?**
+`/healthz` returns `503` when data sources are unavailable. Using it as a liveness probe would remove the Pod from Endpoints and lose the "tinyproxy is unobservable" signal. `/metrics` always returns `200`.
 
-**`tinyproxy_requests_total` 和 `tinyproxy_log_requests_total` 有什么区别？**
-前者来自统计页，是"已接受的连接数"且包含 Exporter 自身的抓取；后者来自日志，是真正的业务请求数。
+**What is the difference between `tinyproxy_requests_total` and `tinyproxy_log_requests_total`?**
+`tinyproxy_requests_total` comes from the statistics page and counts accepted connections, including the exporter's own scrapes. `tinyproxy_log_requests_total` comes from the log and counts business requests (it includes requests later refused by the filter).
 
-**怎么限制能访问哪些站点？**
-默认不限制。要限制就启用 `Filter` 白名单（默认是注释状态，取消注释即可）；它和管客户端来源的 `Allow` 是两回事。**启用前务必读 [docs/filter.md](docs/filter.md) 里 StatHost 那一条**——白名单漏放行 StatHost 会让健康检查与 exporter 一起失效。
+**How do I restrict which sites can be reached?**
+Filtering is disabled by default. Enable the `Filter` allowlist by uncommenting the three `Filter` / `FilterType` / `FilterDefaultDeny` lines in `tinyproxy.conf`; this is separate from `Allow`, which controls client source addresses. **Before enabling it, read the StatHost note in [docs/filter.md](docs/filter.md)** — a filter allowlist that omits StatHost breaks both the health check and the exporter.
 
-**怎么限制谁能使用代理（`Allow`）？**
-`Allow` 管客户端来源，与管目标站点的 `Filter` 独立。合并镜像里 exporter 与健康检查都来自 `127.0.0.1`，所以 `Allow 127.0.0.1` 就能覆盖监控自身的请求；再按需添加真实客户端网段（从宿主机访问已发布端口时，来源通常是 Docker 网关地址）。默认值与收紧建议见 [docs/operations.md](docs/operations.md)。
+**How do I restrict which clients may use the proxy (`Allow`)?**
+`Allow` controls client source addresses and is independent of `Filter`. In the combined image the exporter and health check come from `127.0.0.1`, so `Allow 127.0.0.1` covers monitoring itself. Add the real client subnets as needed (clients reaching a published port from the host usually appear as the Docker gateway address). See [docs/operations.md](docs/operations.md) for defaults and tightening guidance.
 
----
-
-## 运维注意事项
-
-日志轮转、代理开放性、站点过滤与镜像升级等要点见 [`docs/operations.md`](docs/operations.md)。
+**How do I enable interface traffic?**
+Set `TINYPROXY_TRAFFIC_INTERFACE=eth0` (or the interface shown by `cat /proc/net/dev`). The merged image already shares the network namespace; no extra volume or network mode is needed. The dashboard's **Interface traffic (optional)** panel shows `tinyproxy_traffic_received_bytes_total` and `tinyproxy_traffic_sent_bytes_total`.
 
 ---
 
-## 开发
+## Operations
+
+Log rotation, proxy exposure, site filtering and image upgrades are covered in [`docs/operations.md`](docs/operations.md).
+
+---
+
+## Development
 
 ```bash
-make help          # 查看所有目标
+make help          # list targets
 make test          # go test -race -count=1 ./...
 make vet           # go vet ./...
-make build         # 编译
-make binary-linux  # 交叉编译静态二进制（供 Dockerfile.slim 使用）
-make images        # 构建合并镜像
-make up / down         # 生产 compose 启停（GHCR 的 latest 镜像）
-make up-dev / down-dev # 开发测试 compose 启停（本地构建）
+make build         # compile all packages
+make binary-linux  # cross-compile the static binary used by Dockerfile.slim
+make images        # build the combined image
+make up / down         # production compose (GHCR latest image)
+make up-dev / down-dev # development compose (local build)
 ```
 
-Exporter 依赖 `github.com/prometheus/client_golang`，仅使用标准库 `net/http`、`bufio`、`regexp`、`log/slog` 等，以 `CGO_ENABLED=0` 静态编译。
+The exporter depends on `github.com/prometheus/client_golang` and otherwise uses the standard library (`net/http`, `bufio`, `regexp`, `log/slog`, etc.). It is statically built with `CGO_ENABLED=0`.
 
-若构建主机拉不到 `golang` 镜像，可用离线路径：
+If the build host cannot pull the `golang` image, use the offline path:
 
 ```bash
-make binary-linux      # 本机编译
-make images-offline    # 用根目录 Dockerfile.slim 打包合并镜像（只需 alpine 基础镜像）
+make binary-linux      # compile on the host
+make images-offline    # package with root Dockerfile.slim (only needs the alpine base image)
 ```
 
 ---
 
-## 发布镜像到 GHCR
+## Publishing to GHCR
 
-推送一个 `v*` tag 就会触发 [`.github/workflows/release.yml`](.github/workflows/release.yml)，构建**一个合并镜像**并推送到 GitHub Container Registry：
+Pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds **one combined image** and pushes it to GitHub Container Registry:
 
 ```bash
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
-镜像 tag 跟随你手动打的 git tag。镜像里还打包了一个由 Alpine 仓库决定的**上游 tinyproxy 版本**，它无法用仓库 tag 表达，因此写进 OCI label（`io.github.zzhkhyl.tinyproxy.version`）与 `/etc/tinyproxy/VERSION`，运行时也能从 `tinyproxy_stathost_info{version=...}` 指标看到：
+The image tag follows your git tag. The upstream tinyproxy version bundled in the image is determined by the Alpine repository; it cannot be expressed by the repository tag, so it is written to an OCI label (`io.github.zzhkhyl.tinyproxy.version`) and `/etc/tinyproxy/VERSION`, and is visible at runtime in `tinyproxy_stathost_info{version=...}`:
 
-| 项 | 来源 | 示例 |
+| Item | Source | Example |
 | --- | --- | --- |
-| 镜像 tag | 你手动打的 git tag | `:0.3.0`、`:latest` |
-| 内含 tinyproxy | 基础镜像（Alpine 仓库）里的上游包版本 | `1.11.3` |
+| Image tag | Your git tag | `:0.4.0`, `:latest` |
+| Bundled tinyproxy | Upstream package version from the base image | `1.11.3` |
 
-镜像只推**精确版本**与 `:latest`，不推 `:0.3` / `:0` 这类浮动 tag。`:latest` 之外想固定版本就直接写完整版本号；浮动别名只是多一个每次升级都要跟着动、却不带来新信息的引用。
+Only exact versions and `:latest` are published; there are no floating tags such as `:0.4` or `:0`. Pin a full version if you do not want `latest`.
 
-tinyproxy 是 `apk add tinyproxy` 装出来的，装到哪个版本由基础镜像的仓库决定。workflow 会在构建前起一个基础镜像把版本问出来，作为 `TINYPROXY_VERSION` 传给根目录 `Dockerfile`：它既用于写 label，也用于校验——镜像里实际装到的版本与传入值不符时直接让构建失败，宁可发不出去，也不发一个标错内容的镜像。
+tinyproxy is installed with `apk add tinyproxy`, so its version comes from the base image's repository. Before building, the workflow resolves that version and passes it to the root `Dockerfile` as `TINYPROXY_VERSION`: it is used both for the label and for verification — if the version actually installed differs, the build fails rather than publishing a mislabelled image.
 
-本地想知道镜像里会装到哪个 tinyproxy 版本：
+To check which tinyproxy version will be installed locally:
 
 ```bash
-make upstream-version     # 形如 tinyproxy-1.11.2-r0，其中 1.11.2 就是该打的 tag
+make upstream-version     # e.g. tinyproxy-1.11.3-r0; 1.11.3 is the upstream version
 ```
 
-**不需要配置任何 Secret**：workflow 用仓库内置的 `GITHUB_TOKEN` 登录 GHCR，命名空间就是仓库 owner。只有当构建主机访问不了 Alpine CDN 时，才需要在 **Settings → Variables → Actions** 里加一个可选的 `APK_MIRROR`。
+**No secrets are required**: the workflow uses the repository's `GITHUB_TOKEN` to log in to GHCR, and the namespace is the repository owner. Only if the build host cannot reach the Alpine CDN, add an optional `APK_MIRROR` repository variable under **Settings → Variables → Actions**.
 
-架构为 `linux/amd64` + `linux/arm64`（只想要 amd64，就删掉 workflow 里的 `setup-qemu-action` 步骤与 `platforms` 行）。
+The build targets `linux/amd64` + `linux/arm64` (remove `setup-qemu-action` and `platforms` if only amd64 is needed).
 
-注意事项：
+Notes:
 
-- **首次发布后**到仓库的 **Packages** 页面，把 `tinyproxy-exporter` 包的可见性改成 **Public**，否则匿名拉取（以及 K8s 节点拉取）会失败。
-- tag 必须以 `v` 开头且是**完整三位** semver（如 `v1.0.0`）：不打 `v` 开头不会触发，`v1.0` 这种缺 patch 的会被 metadata-action 静默跳过、只发出 `:latest` 而不报错。
-- 预发布 tag（如 `v1.0.0-rc.1`）不会覆盖 `latest`。
-- 合并后不再单独发布 `tinyproxy` 镜像。旧的 `ghcr.io/<owner>/tinyproxy` 包停止更新，但已发布的 tag 仍保留，可用于回滚。
-- `workflow_dispatch` 只有选 tag 才有意义（版本号来自 tag）。选 `main` 时上游版本解析与镜像构建都会跳过——合并后无法在不发布 exporter 的情况下单独刷新 tinyproxy。
+- **After the first release**, set the `tinyproxy-exporter` package visibility to **Public** on the repository's **Packages** page; otherwise anonymous pulls (and Kubernetes node pulls) fail.
+- Tags must start with `v` and be complete three-part semver (e.g. `v1.0.0`): without `v` the workflow is not triggered, and tags such as `v1.0` are silently skipped by metadata-action, publishing only `:latest`.
+- Pre-release tags (e.g. `v1.0.0-rc.1`) do not overwrite `latest`.
+- After the merge, a separate `tinyproxy` image is no longer published. The old `ghcr.io/<owner>/tinyproxy` package stops updating, but existing tags remain available for rollback.
+- `workflow_dispatch` is only meaningful on a tag (the version comes from the tag). Selecting `main` skips both upstream resolution and image build — the combined image cannot refresh tinyproxy without an exporter release.
 
 ---
 
-## 文档
+## Documentation
 
-主题性的深入说明集中在 `docs/` 下，配置与清单里只保留必要的指针注释：
+The detailed documents live under `docs/` (currently written in Chinese):
 
-| 文档 | 内容 |
+| Document | Contents |
 | --- | --- |
-| [`docs/metrics.md`](docs/metrics.md) | 全部指标清单：StatHost / 日志 / Exporter 自身 / 接口流量，含口径说明 |
-| [`docs/integration.md`](docs/integration.md) | Exporter 如何接入 tinyproxy：统计页触发条件、日志级别、文件权限、自抓取隔离 |
-| [`docs/traffic.md`](docs/traffic.md) | 流量统计：为什么拿不到字节数、两条替代路径 |
-| [`docs/filter.md`](docs/filter.md) | 站点过滤：默认为什么关闭、如何启用白名单、规则格式与 fnmatch 通配语义、挂载方式、生效方式与常见坑 |
-| [`docs/operations.md`](docs/operations.md) | 运维要点：日志轮转、代理开放性、镜像升级 |
-| [`docs/limitations.md`](docs/limitations.md) | 已验证内容与已知限制 |
+| [`docs/metrics.md`](docs/metrics.md) | Complete metric reference: StatHost / log / exporter / interface traffic, including semantics |
+| [`docs/integration.md`](docs/integration.md) | How the exporter integrates with tinyproxy: statistics-page trigger, log level, file permissions, self-scrape isolation |
+| [`docs/traffic.md`](docs/traffic.md) | Traffic statistics: why byte counts are unavailable and the two alternatives |
+| [`docs/filter.md`](docs/filter.md) | Site filtering: why it is off by default, how to enable an allowlist, rule syntax and fnmatch behavior, mounting and common pitfalls |
+| [`docs/operations.md`](docs/operations.md) | Operations notes: log rotation, proxy exposure, upgrades |
+| [`docs/limitations.md`](docs/limitations.md) | Tested behavior and known limitations |
 
 ---
 
-## 目录结构
+## Repository layout
 
 ```
 .
 ├── .github/
-│   ├── workflows/ci.yml        # push/PR：gofmt、vet、单测、镜像构建冒烟与清单校验
-│   ├── workflows/release.yml   # 打 tag 时构建合并镜像并推送 GHCR
-│   ├── ISSUE_TEMPLATE/         # bug / feature 表单
+│   ├── workflows/ci.yml        # push/PR: gofmt, vet, tests, image smoke test and manifest validation
+│   ├── workflows/release.yml   # build the combined image and push to GHCR on tags
+│   ├── ISSUE_TEMPLATE/         # bug / feature forms
 │   └── PULL_REQUEST_TEMPLATE.md
 ├── .gitignore
-├── .golangci.yml               # 可选的本地 lint 配置
+├── .golangci.yml               # optional local lint config
 ├── CHANGELOG.md
 ├── CODE_OF_CONDUCT.md
 ├── CONTRIBUTING.md
 ├── LICENSE                     # MIT
 ├── Makefile
-├── README.md
+├── README.md                   # English (this file)
+├── README.zh-CN.md             # Chinese
 ├── SECURITY.md
-├── .env.example                # 全部环境变量与默认值
-├── .dockerignore               # 合并镜像以仓库根为构建上下文
-├── Dockerfile                  # 合并镜像：Go builder → alpine + tinyproxy
-├── Dockerfile.slim             # 离线降级：打包本地已编译的二进制
-├── entrypoint.sh               # 单容器 supervisor（tini → tinyproxy + exporter）
-├── docker-compose.yml          # 生产部署：GHCR 的 latest 镜像
-├── docker-compose.dev.yml      # 开发测试：本地构建 + 绑定挂载配置/日志
+├── .env.example                # all environment variables and defaults
+├── .dockerignore               # combined image builds from the repository root
+├── Dockerfile                  # combined image: Go builder → alpine + tinyproxy
+├── Dockerfile.slim             # offline fallback packaging a local binary
+├── entrypoint.sh               # single-container supervisor (tini → tinyproxy + exporter)
+├── docker-compose.yml          # production: GHCR latest image
+├── docker-compose.dev.yml      # development: local build + bind-mounted config/logs
 ├── docs/
-│   ├── metrics.md              # 指标清单
-│   ├── integration.md          # Exporter 如何接入 tinyproxy
-│   ├── traffic.md              # 流量统计的能力边界
-│   ├── filter.md               # 站点过滤（默认关闭，启用白名单的步骤与坑）
-│   ├── operations.md           # 运维注意事项
-│   └── limitations.md          # 已验证内容与已知限制
+│   ├── metrics.md              # metric reference
+│   ├── integration.md          # how the exporter integrates with tinyproxy
+│   ├── traffic.md              # traffic limits
+│   ├── filter.md               # site filtering (default off, enablement and pitfalls)
+│   ├── operations.md           # operations notes
+│   └── limitations.md          # known limitations
 ├── tinyproxy/
-│   ├── tinyproxy.conf          # User/Port/Listen/StatHost/StatFile/LogFile/LogLevel/Allow（Filter 默认注释）
-│   ├── filter                  # 过滤规则（白名单），默认不生效，见 docs/filter.md
-│   └── statpage.txt            # 机器可读的 StatFile 模板
+│   ├── tinyproxy.conf          # User/Port/Listen/StatHost/StatFile/LogFile/LogLevel/Allow (Filter commented out)
+│   ├── filter                  # filter rules (allowlist), inactive by default
+│   └── statpage.txt            # machine-readable StatFile template
 ├── exporter/
 │   ├── go.mod / go.sum
-│   ├── main.go                 # 装配、HTTP 路由、优雅关闭
-│   ├── config/                 # 环境变量解析与校验
-│   ├── collector/              # prometheus.Collector 与全部指标定义
-│   └── source/                 # 统计页抓取/解析、日志 tail/解析、接口流量
-├── prometheus/prometheus.yml   # 抓取示例
-├── grafana/dashboard.json      # Grafana 仪表盘
-└── k8s/tinyproxy.yaml          # 单文件部署清单（Namespace/ConfigMap/Deployment/Service + 监控对象）
+│   ├── main.go                 # wiring, HTTP routes, graceful shutdown
+│   ├── config/                 # environment parsing and validation
+│   ├── collector/              # prometheus.Collector and all metric definitions
+│   └── source/                 # stats scraper/parser, log tailer/parser, interface traffic
+├── prometheus/prometheus.yml   # scrape example
+├── grafana/dashboard.json      # Grafana dashboard
+└── k8s/tinyproxy.yaml          # single-file manifest (Namespace/ConfigMap/Deployment/Services + monitoring objects)
 ```
 
-> 用于对齐解析规则的 `tinyproxy-master/`（上游源码副本，GPL-2.0）是本地参考资料，不入库。
+> `tinyproxy-master/` (local upstream source copy, GPL-2.0) is only a local reference and is not checked in.
 
 ---
 
-## 已验证内容与已知限制
+## Tested behavior and known limitations
 
-实测范围与已知限制见 [`docs/limitations.md`](docs/limitations.md)。
+See [`docs/limitations.md`](docs/limitations.md).
 
 ---
 
-## 许可证
+## License
 
-本项目（Exporter 源码、部署清单与文档）采用 [MIT 许可证](LICENSE)。
+This project (exporter source, manifests and documentation) is licensed under the [MIT License](LICENSE).
 
-注意：tinyproxy 本身是 [GPL-2.0](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html)。根目录 `Dockerfile` 构建出的镜像在 alpine 上安装了 tinyproxy 包，分发该镜像需遵守 GPL-2.0；本仓库不包含它的源码。
+Note: tinyproxy itself is [GPL-2.0](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html). The image built by the root `Dockerfile` installs the tinyproxy package on Alpine; distributing that image is subject to GPL-2.0. This repository does not include tinyproxy's source.

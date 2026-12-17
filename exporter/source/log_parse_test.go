@@ -171,6 +171,21 @@ NOTICE    Oct 09 15:45:00.300 [1]: Proxying refused on filtered domain "c.exampl
 	}
 }
 
+func TestParseFilterDenialStillCountsWithoutQuotedDomain(t *testing.T) {
+	log := `NOTICE    Oct 09 15:45:00.000 [1]: Proxying refused on filtered domain legacy.example
+`
+	c := parseAll(t, log, ParseOptions{})
+	if c.Denied["filter"] != 1 {
+		t.Fatalf("denied[filter] = %d, want 1", c.Denied["filter"])
+	}
+	if len(c.DeniedByHost) != 0 {
+		t.Fatalf("unparseable domain must not create a host label: %v", c.DeniedByHost)
+	}
+	if c.Unknown != 0 {
+		t.Fatalf("filter refusal should not be counted as unknown: %d", c.Unknown)
+	}
+}
+
 func TestParseLogLineRejectsMalformedLines(t *testing.T) {
 	log := `this is not a tinyproxy log line
 CONNECT   Oct 09 : truncated [1234]: Request (file descriptor 6): GET http://example.com/ HTTP/1.1
