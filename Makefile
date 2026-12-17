@@ -14,11 +14,11 @@ BUILD_DATE  ?= $(shell git log -1 --format=%cI 2>/dev/null || echo unknown)
 TARGET_OS   ?= linux
 TARGET_ARCH ?= amd64
 
-# tinyproxy 镜像的版本跟随上游（基础镜像的 Alpine 仓库里的包版本），与 VERSION
-# 无关。留空则不写入版本标签、也不做一致性校验；要复现发布镜像就填 `make
-# upstream-version` 的输出，例如 TINYPROXY_VERSION=1.11.2。
+# 合并镜像里 tinyproxy 的版本跟随上游（基础镜像的 Alpine 仓库里的包版本），与
+# VERSION 无关。留空则不写入 OCI label、也不做一致性校验；要复现发布镜像就填
+# `make upstream-version` 的输出，例如 TINYPROXY_VERSION=1.11.2。
 TINYPROXY_VERSION ?=
-ALPINE_IMAGE := $(shell sed -n 's/^FROM[[:space:]]\{1,\}\(alpine:[^[:space:]]*\).*/\1/p' tinyproxy/Dockerfile | head -n1)
+ALPINE_IMAGE := $(shell sed -n 's/^FROM[[:space:]]\{1,\}\(alpine:[^[:space:]]*\).*/\1/p' Dockerfile | head -n1)
 
 # Build time network overrides. Set these when dl-cdn.alpinelinux.org or
 # proxy.golang.org are unreachable from the build host, for example:
@@ -62,26 +62,30 @@ run: ## Run the exporter locally (expects TINYPROXY_* environment variables).
 	cd $(MODULE_DIR) && $(GO) run .
 
 .PHONY: upstream-version
-upstream-version: ## Print the current upstream tinyproxy version (the tag tinyproxy images get).
+upstream-version: ## Print the upstream tinyproxy version bundled in the image.
 	docker run --rm $(ALPINE_IMAGE) sh -c 'apk add --no-cache -q tinyproxy >/dev/null && apk list --installed tinyproxy'
 
 .PHONY: images
-images: ## Build both images with the standard multi stage Dockerfiles.
-	docker build --build-arg APK_MIRROR=$(APK_MIRROR) \
+images: ## Build the combined tinyproxy + exporter image (multi stage Dockerfile).
+	docker build \
+		--build-arg APK_MIRROR=$(APK_MIRROR) \
+		--build-arg GOPROXY=$(GOPROXY) \
 		--build-arg TINYPROXY_VERSION=$(TINYPROXY_VERSION) \
-		-t tinyproxy:$(IMAGE_TAG) ./tinyproxy
-	docker build --build-arg APK_MIRROR=$(APK_MIRROR) --build-arg GOPROXY=$(GOPROXY) \
-		--build-arg VERSION=$(VERSION) --build-arg REVISION=$(REVISION) \
-		-t tinyproxy-exporter:$(IMAGE_TAG) ./exporter
+		--build-arg VERSION=$(VERSION) \
+		--build-arg REVISION=$(REVISION) \
+		--build-arg BUILD_DATE=$(BUILD_DATE) \
+		-t tinyproxy-exporter:$(IMAGE_TAG) .
 
 .PHONY: images-offline
-images-offline: binary-linux ## Build the exporter image from a locally compiled binary.
-	docker build -f exporter/Dockerfile.slim \
+images-offline: binary-linux ## Build the combined image from a locally compiled binary.
+	docker build -f Dockerfile.slim \
+		--build-arg APK_MIRROR=$(APK_MIRROR) \
+		--build-arg TINYPROXY_VERSION=$(TINYPROXY_VERSION) \
 		--build-arg TARGETOS=$(TARGET_OS) --build-arg TARGETARCH=$(TARGET_ARCH) \
-		-t tinyproxy-exporter:$(IMAGE_TAG) ./exporter
+		-t tinyproxy-exporter:$(IMAGE_TAG) .
 
 .PHONY: up
-up: ## Run the production stack (GHCR `latest` images).
+up: ## Run the production stack (GHCR `latest` image).
 	docker compose up -d
 
 .PHONY: up-dev

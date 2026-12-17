@@ -2,12 +2,14 @@
 #
 #   kubectl apply -f k8s/tinyproxy.yaml
 #
-# tinyproxy 与 exporter 同处一个 Pod：exporter 必须读代理的日志文件，而 emptyDir
-# 只能在同一 Pod 内共享，因此无法拆成两个 Pod。两个 Service 选择的是同一个 Pod。
+# tinyproxy 与 exporter 跑在同一个容器里：exporter 走 127.0.0.1:8888 访问代理，
+# 并读取同一个容器内的日志文件。因此 ConfigMap 里的 Allow 只需放行 127.0.0.1，
+# 不再依赖每次重建都会变化的 Pod IP。一个 Pod 内仍有两个 Service：
+# tinyproxy:8888（代理）与 tinyproxy-exporter:9119（指标），都指向这个 Pod。
 #
 # 镜像取自 GHCR（ghcr.io/<owner>/<name>:latest），由 .github/workflows/release.yml
 # 在打 tag 时发布，latest 会随每次发布移动。私有仓库或内网集群请把 image 改成可达地址
-# 并配置 imagePullSecrets；本地调试可临时换回 tinyproxy:local（先 kind load）。
+# 并配置 imagePullSecrets；本地调试可临时换回 tinyproxy-exporter:local（先 kind load）。
 #
 # 末尾的 ServiceMonitor 与 PrometheusRule 需要 Prometheus Operator CRD
 # （kube-prometheus-stack 等）。没有 CRD 时删掉这两段即可，Prometheus 会退而
@@ -34,9 +36,9 @@ data:
     ## 与 ../../tinyproxy/tinyproxy.conf 保持同步。
     ##
     ## 以下四项是与 exporter 的契约，不能单独改动：
-    ##   StatHost  必须等于 exporter 容器的 TINYPROXY_STATS_HOST
+    ##   StatHost  必须等于同一容器里的 TINYPROXY_STATS_HOST
     ##   StatFile  必须保持为 exporter 能解析的模板
-    ##   LogFile   必须等于 exporter 容器的 TINYPROXY_LOG_PATH
+    ##   LogFile   必须等于同一容器里的 TINYPROXY_LOG_PATH
     ##   LogLevel  必须为 Info（改成 Connect 会丢掉所有 LOG_INFO 行）
     User tinyproxy
     Group tinyproxy
@@ -53,8 +55,13 @@ data:
     LogFile "/var/log/tinyproxy/tinyproxy.log"
     LogLevel Info
 
-    ## 只要出现任何 Allow/Deny，默认策略就变成 DENY。服务还是 ClusterIP 时
-    ## 0.0.0.0/0 可以接受，对外暴露之前务必收紧（例如只放行集群网段）。
+    ## exporter 与探针都在同一个容器内，走 127.0.0.1，所以下面这条固定放行
+    ## loopback 就够了——不再需要为 exporter 单独放行一个每次重建都变化的 Pod IP。
+    Allow 127.0.0.1
+
+    ## 集群客户端（Pod/节点 IP）的网段因发行版而异，这里保留全放行以便开箱
+    ## 可用。只要出现任何 Allow/Deny，默认策略就变成 DENY；对外暴露之前务必
+    ## 把这条替换成实际网段，例如 `Allow 10.0.0.0/8`。
     Allow 0.0.0.0/0
 
     ## 不在 Via 头里泄露 Pod 主机名。
@@ -124,7 +131,7 @@ spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 20
       volumes:
-        # 两容器共享。Pod 重建即清空；需要日志留存请改用 PVC。
+        # 日志目录。Pod 重建即清空；需要日志留存请改用 PVC。
         - name: logs
           emptyDir: {}
         - name: config
@@ -138,16 +145,21 @@ spec:
         - name: tmp
           emptyDir: {}
       containers:
-        - name: tinyproxy
-          image: ghcr.io/zzhkhyl/tinyproxy:latest
+        # 单容器同时运行 tinyproxy 与 exporter，由 entrypoint.sh 监督：
+        # 任一进程退出，容器随之退出，交给 Deployment 重启。
+        - name: tinyproxy-exporter
+          image: ghcr.io/zzhkhyl/tinyproxy-exporter:latest
           # latest 会随发布移动，必须每次重新拉取，否则节点会一直用缓存的旧镜像。
           imagePullPolicy: Always
           ports:
             - name: proxy
               containerPort: 8888
               protocol: TCP
+            - name: metrics
+              containerPort: 9119
+              protocol: TCP
           env:
-            # 由 entrypoint.sh 用来准备共享日志目录。
+            # 由 entrypoint.sh 用来准备日志目录与文件权限。
             - name: TINYPROXY_LOG_DIR
               value: /var/log/tinyproxy
             - name: TINYPROXY_LOG_FILE
@@ -156,6 +168,41 @@ spec:
               value: tinyproxy
             - name: TINYPROXY_RUN_GROUP
               value: tinyproxy
+            # Exporter HTTP 服务。
+            - name: EXPORTER_LISTEN_ADDRESS
+              value: ":9119"
+            - name: EXPORTER_METRICS_PATH
+              value: /metrics
+            - name: LOG_LEVEL
+              value: info
+            # 统计页通道：同容器，走 loopback。
+            - name: TINYPROXY_STATS_ENABLED
+              value: "true"
+            - name: TINYPROXY_PROXY_URL
+              value: http://127.0.0.1:8888
+            - name: TINYPROXY_STATS_HOST
+              value: tinyproxy.stats
+            - name: TINYPROXY_STATS_INTERVAL
+              value: 15s
+            - name: TINYPROXY_STATS_TIMEOUT
+              value: 5s
+            # 日志通道：同容器文件系统。
+            - name: TINYPROXY_LOG_ENABLED
+              value: "true"
+            - name: TINYPROXY_LOG_PATH
+              value: /var/log/tinyproxy/tinyproxy.log
+            - name: TINYPROXY_LOG_POLL_INTERVAL
+              value: 1s
+            - name: TINYPROXY_LOG_FROM_START
+              value: "false"
+            - name: TINYPROXY_LOG_MAX_HOSTS
+              value: "500"
+            # 接口流量通道默认关闭：tinyproxy 本身不统计字节数。合并后 exporter
+            # 与代理共享 netns，开启时 eth0 的计数即本 Pod 的收发量（含指标抓取）。
+            # - name: TINYPROXY_TRAFFIC_INTERFACE
+            #   value: eth0
+            # - name: TINYPROXY_TRAFFIC_INTERVAL
+            #   value: 15s
           volumeMounts:
             - name: logs
               mountPath: /var/log/tinyproxy
@@ -169,104 +216,22 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
-          # 以 root 启动，用于绑定端口并修正共享日志属主，随后按 tinyproxy.conf 的
-          # User/Group 降权，所以 runAsUser 0 是必需的，能力也不能全部丢弃。
+          # 以 root 启动：tinyproxy 绑定端口后按 tinyproxy.conf 的 User/Group
+          # 降权，entrypoint 还要修正日志目录属主；exporter 本身由 su-exec 以
+          # uid 10001 运行。因此 runAsUser 0 是必需的，能力也不能全部丢弃。
           securityContext:
             runAsUser: 0
             readOnlyRootFilesystem: true
           resources:
             requests:
-              cpu: 10m
-              memory: 16Mi
+              cpu: 20m
+              memory: 40Mi
             limits:
-              cpu: 500m
-              memory: 128Mi
-          # 探针同时证明进程存活、以及 exporter 依赖的统计页通道可用。
-          livenessProbe:
-            exec:
-              command:
-                - /bin/sh
-                - -c
-                - curl -fsS --max-time 3 -x http://127.0.0.1:8888 http://tinyproxy.stats/ -o /dev/null
-            initialDelaySeconds: 5
-            periodSeconds: 30
-            timeoutSeconds: 5
-            failureThreshold: 3
-          readinessProbe:
-            exec:
-              command:
-                - /bin/sh
-                - -c
-                - curl -fsS --max-time 3 -x http://127.0.0.1:8888 http://tinyproxy.stats/ -o /dev/null
-            initialDelaySeconds: 3
-            periodSeconds: 15
-            timeoutSeconds: 5
-            failureThreshold: 3
-
-        - name: exporter
-          image: ghcr.io/zzhkhyl/tinyproxy-exporter:latest
-          imagePullPolicy: Always
-          ports:
-            - name: metrics
-              containerPort: 9119
-              protocol: TCP
-          env:
-            - name: EXPORTER_LISTEN_ADDRESS
-              value: ":9119"
-            - name: EXPORTER_METRICS_PATH
-              value: /metrics
-            - name: LOG_LEVEL
-              value: info
-            # 统计页通道：代理是同 Pod 邻居，localhost 就够。
-            - name: TINYPROXY_STATS_ENABLED
-              value: "true"
-            - name: TINYPROXY_PROXY_URL
-              value: http://127.0.0.1:8888
-            - name: TINYPROXY_STATS_HOST
-              value: tinyproxy.stats
-            - name: TINYPROXY_STATS_INTERVAL
-              value: 15s
-            - name: TINYPROXY_STATS_TIMEOUT
-              value: 5s
-            # 日志通道：读取共享卷。
-            - name: TINYPROXY_LOG_ENABLED
-              value: "true"
-            - name: TINYPROXY_LOG_PATH
-              value: /var/log/tinyproxy/tinyproxy.log
-            - name: TINYPROXY_LOG_POLL_INTERVAL
-              value: 1s
-            - name: TINYPROXY_LOG_FROM_START
-              value: "false"
-            - name: TINYPROXY_LOG_MAX_HOSTS
-              value: "500"
-            # 接口流量通道默认关闭：tinyproxy 本身不统计字节数。开启后测量的是本
-            # Pod 的 netns，恰好只覆盖该代理的流量。需要时取消注释（通常是 eth0）：
-            # - name: TINYPROXY_TRAFFIC_INTERFACE
-            #   value: eth0
-            # - name: TINYPROXY_TRAFFIC_INTERVAL
-            #   value: 15s
-          volumeMounts:
-            - name: logs
-              mountPath: /var/log/tinyproxy
-              readOnly: true
-          securityContext:
-            runAsUser: 10001
-            runAsGroup: 10001
-            runAsNonRoot: true
-            readOnlyRootFilesystem: true
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop:
-                - ALL
-          resources:
-            requests:
-              cpu: 10m
-              memory: 24Mi
-            limits:
-              cpu: 200m
-              memory: 128Mi
-          # 刻意用 /metrics 而非 /healthz：后者在 tinyproxy 不可达时返回 503，
-          # 一旦把 Pod 踢出 Endpoints，就丢掉这个告警信号本身。
+              cpu: 700m
+              memory: 192Mi
+          # 刻意用 /metrics 而非 /healthz：后者在数据源不可用时返回 503，一旦把
+          # Pod 踢出 Endpoints，就丢掉这个告警信号本身。tinyproxy 崩溃会让容器
+          # 整体退出（见 entrypoint.sh），此时由 Deployment 重启并靠 up 指标告警。
           livenessProbe:
             httpGet:
               path: /metrics

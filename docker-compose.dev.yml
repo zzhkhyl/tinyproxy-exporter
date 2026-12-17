@@ -13,48 +13,12 @@
 name: tinyproxy-dev
 
 services:
-  tinyproxy:
-    build:
-      context: ./tinyproxy
-      args:
-        # 仅当 dl-cdn.alpinelinux.org 不可达时才需要，见 README。
-        APK_MIRROR: ${APK_MIRROR:-}
-    image: tinyproxy:local
-    restart: unless-stopped
-    ports:
-      # 开发时绑全部接口，方便从局域网或同级容器里调试。
-      - "${TINYPROXY_PORT:-8888}:8888"
-    environment:
-      # 由 entrypoint.sh 用于准备共享日志卷。
-      TINYPROXY_LOG_DIR: /var/log/tinyproxy
-      TINYPROXY_LOG_FILE: /var/log/tinyproxy/tinyproxy.log
-      TINYPROXY_RUN_USER: tinyproxy
-      TINYPROXY_RUN_GROUP: tinyproxy
-    volumes:
-      # 绑定挂载：宿主机直接读写日志，方便 tail 与排查。
-      - ./data/logs:/var/log/tinyproxy
-      # 配置也绑定挂载：改完 tinyproxy.conf 或 filter 重启容器即可生效，不必重建镜像。
-      - ./tinyproxy/tinyproxy.conf:/etc/tinyproxy/tinyproxy.conf:ro
-      # 过滤规则（白名单）。默认未启用，见 docs/filter.md。
-      - ./tinyproxy/filter:/etc/tinyproxy/filter:ro
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - >-
-          curl -fsS --max-time 3 -x "http://127.0.0.1:8888"
-          "http://tinyproxy.stats/" -o /dev/null || exit 1
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
-    networks:
-      - tinyproxy-dev
-
   tinyproxy-exporter:
     build:
-      context: ./exporter
+      context: .
+      dockerfile: Dockerfile
       args:
-        # 仅当 Alpine 的 CDN 或 proxy.golang.org 不可达时才需要。
+        # 仅当 dl-cdn.alpinelinux.org 或 proxy.golang.org 不可达时才需要，见 README。
         APK_MIRROR: ${APK_MIRROR:-}
         GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
         VERSION: ${TINYPROXY_EXPORTER_VERSION:-dev}
@@ -63,21 +27,29 @@ services:
     image: tinyproxy-exporter:local
     restart: unless-stopped
     ports:
+      # 开发时绑全部接口，方便从局域网或同级容器里调试。
+      - "${TINYPROXY_PORT:-8888}:8888"
       - "${EXPORTER_PORT:-9119}:9119"
     environment:
+      # 由 entrypoint.sh 用于准备日志文件。
+      TINYPROXY_LOG_DIR: /var/log/tinyproxy
+      TINYPROXY_LOG_FILE: /var/log/tinyproxy/tinyproxy.log
+      TINYPROXY_RUN_USER: tinyproxy
+      TINYPROXY_RUN_GROUP: tinyproxy
+
       EXPORTER_LISTEN_ADDRESS: ":9119"
       EXPORTER_METRICS_PATH: "/metrics"
       # 开发时开 debug，能看到每条被分类/被丢弃的日志行。
       LOG_LEVEL: "debug"
 
-      # 统计页通道。
+      # 统计页通道：同容器，走 loopback。
       TINYPROXY_STATS_ENABLED: "true"
-      TINYPROXY_PROXY_URL: "http://tinyproxy:8888"
+      TINYPROXY_PROXY_URL: "http://127.0.0.1:8888"
       TINYPROXY_STATS_HOST: "tinyproxy.stats"
       TINYPROXY_STATS_INTERVAL: "15s"
       TINYPROXY_STATS_TIMEOUT: "5s"
 
-      # 日志通道。
+      # 日志通道：同容器文件系统。
       TINYPROXY_LOG_ENABLED: "true"
       TINYPROXY_LOG_PATH: "/var/log/tinyproxy/tinyproxy.log"
       TINYPROXY_LOG_POLL_INTERVAL: "1s"
@@ -85,15 +57,17 @@ services:
       TINYPROXY_LOG_FROM_START: "true"
       TINYPROXY_LOG_MAX_HOSTS: "500"
 
-      # 流量通道默认关闭（tinyproxy 不统计字节）。要让计数只覆盖代理流量，需与
-      # tinyproxy 共享网络命名空间：把本服务的 ports/networks 换成
-      #   network_mode: "service:tinyproxy"
-      # 再设置 TINYPROXY_TRAFFIC_INTERFACE=eth0。见 README「流量统计」。
+      # 合并后 exporter 与 tinyproxy 共享网络命名空间，开启后 eth0 的计数就是
+      # 本容器的收发量（含 Prometheus 抓取指标本身）。默认关闭。
+      # TINYPROXY_TRAFFIC_INTERFACE: "eth0"
+      # TINYPROXY_TRAFFIC_INTERVAL: "15s"
     volumes:
-      - ./data/logs:/var/log/tinyproxy:ro
-    depends_on:
-      tinyproxy:
-        condition: service_started
+      # 绑定挂载：宿主机直接读写日志，方便 tail 与排查。
+      - ./data/logs:/var/log/tinyproxy
+      # 配置也绑定挂载：改完 tinyproxy.conf 或 filter 重启容器即可生效，不必重建镜像。
+      - ./tinyproxy/tinyproxy.conf:/etc/tinyproxy/tinyproxy.conf:ro
+      # 过滤规则（白名单）。默认未启用，见 docs/filter.md。
+      - ./tinyproxy/filter:/etc/tinyproxy/filter:ro
     networks:
       - tinyproxy-dev
 

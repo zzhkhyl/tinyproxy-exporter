@@ -21,10 +21,10 @@ var procNetDev = "/proc/net/dev"
 //
 // Tinyproxy itself tracks no bytes at all (src/stats.c has no byte field and
 // nothing in src/ counts payload), so the only way to obtain traffic volumes is
-// to read the network interface counters. When the exporter shares tinyproxy's
-// network namespace (docker-compose `network_mode: "service:tinyproxy"`) these
-// numbers describe the proxy's traffic; otherwise they describe the exporter's
-// own namespace and are merely context.
+// to read the network interface counters. In the merged image the exporter and
+// tinyproxy share one network namespace, so these numbers describe the
+// container's traffic (proxy plus metric scraping). When the binary is run on
+// its own they describe the exporter's own namespace and are merely context.
 type TrafficCounters struct {
 	Interface string
 	Received  float64

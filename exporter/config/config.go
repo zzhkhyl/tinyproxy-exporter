@@ -19,7 +19,7 @@ const (
 	DefaultListenAddress   = ":9119"
 	DefaultMetricsPath     = "/metrics"
 	DefaultLogLevel        = "info"
-	DefaultProxyURL        = "http://tinyproxy:8888"
+	DefaultProxyURL        = "http://127.0.0.1:8888"
 	DefaultStatsHost       = "tinyproxy.stats"
 	DefaultStatsInterval   = 15 * time.Second
 	DefaultStatsTimeout    = 5 * time.Second

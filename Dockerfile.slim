@@ -1,0 +1,77 @@
+# Offline fallback for environments that cannot pull the golang builder image.
+#
+# Build the static binary on the host first, then package the combined image
+# with the already available alpine runtime image:
+#
+#   make binary-linux          # writes exporter/bin/tinyproxy-exporter-linux-amd64
+#   make images-offline        # docker build -f Dockerfile.slim ...
+#
+# The binary is named tinyproxy-exporter-$(GOOS)-$(GOARCH) so a multi arch build
+# context works without renaming files.
+FROM alpine:3.24
+
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+
+ARG APK_MIRROR=""
+ARG TINYPROXY_VERSION=""
+
+LABEL org.opencontainers.image.title="tinyproxy-exporter" \
+      org.opencontainers.image.description="tinyproxy HTTP proxy and Prometheus exporter in a single container" \
+      org.opencontainers.image.source="https://github.com/zzhkhyl/tinyproxy-exporter" \
+      io.github.zzhkhyl.tinyproxy.version="${TINYPROXY_VERSION}"
+
+RUN set -eu; \
+    : "${APK_MIRROR:=}"; \
+    : "${TINYPROXY_VERSION:=}"; \
+    if [ -n "${APK_MIRROR}" ]; then \
+        sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${APK_MIRROR}|g" /etc/apk/repositories; \
+    fi; \
+    apk add --no-cache tinyproxy curl tini su-exec ca-certificates; \
+    installed="$(apk list --installed tinyproxy | head -n1 | cut -d' ' -f1)"; \
+    installed="${installed#tinyproxy-}"; \
+    installed="${installed%-r*}"; \
+    if [ -n "${TINYPROXY_VERSION}" ] && [ "${TINYPROXY_VERSION%-r*}" != "${installed}" ]; then \
+        echo "TINYPROXY_VERSION=${TINYPROXY_VERSION} but the base image installed tinyproxy ${installed}" >&2; \
+        exit 1; \
+    fi; \
+    printf '%s\n' "${installed}" > /etc/tinyproxy/VERSION; \
+    grep -q '^tinyproxy:' /etc/group  || addgroup -S tinyproxy; \
+    grep -q '^tinyproxy:' /etc/passwd || adduser -S -D -H -s /sbin/nologin -G tinyproxy tinyproxy; \
+    grep -q '^exporter:'  /etc/group  || addgroup -S -g 10001 exporter; \
+    grep -q '^exporter:'  /etc/passwd || adduser -D -H -u 10001 -G exporter -s /sbin/nologin exporter; \
+    mkdir -p /var/log/tinyproxy; \
+    chown -R tinyproxy:tinyproxy /var/log/tinyproxy; \
+    chmod 0755 /var/log/tinyproxy
+
+COPY exporter/bin/tinyproxy-exporter-${TARGETOS}-${TARGETARCH} /usr/local/bin/tinyproxy-exporter
+RUN chmod 0755 /usr/local/bin/tinyproxy-exporter
+
+COPY tinyproxy/tinyproxy.conf /etc/tinyproxy/tinyproxy.conf
+COPY tinyproxy/statpage.txt   /etc/tinyproxy/statpage.txt
+COPY tinyproxy/filter         /etc/tinyproxy/filter
+COPY entrypoint.sh            /usr/local/bin/entrypoint.sh
+
+RUN chmod 0755 /usr/local/bin/entrypoint.sh \
+ && chmod 0644 /etc/tinyproxy/tinyproxy.conf /etc/tinyproxy/statpage.txt /etc/tinyproxy/filter
+
+ENV EXPORTER_LISTEN_ADDRESS=":9119" \
+    EXPORTER_METRICS_PATH="/metrics" \
+    LOG_LEVEL="info" \
+    TINYPROXY_PROXY_URL="http://127.0.0.1:8888" \
+    TINYPROXY_STATS_ENABLED="true" \
+    TINYPROXY_STATS_HOST="tinyproxy.stats" \
+    TINYPROXY_STATS_INTERVAL="15s" \
+    TINYPROXY_STATS_TIMEOUT="5s" \
+    TINYPROXY_LOG_ENABLED="true" \
+    TINYPROXY_LOG_PATH="/var/log/tinyproxy/tinyproxy.log" \
+    TINYPROXY_LOG_POLL_INTERVAL="1s" \
+    TINYPROXY_LOG_FROM_START="false" \
+    TINYPROXY_LOG_MAX_HOSTS="500"
+
+EXPOSE 8888 9119
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD /bin/sh -c 'curl -fsS --max-time 3 http://127.0.0.1:9119/metrics -o /dev/null || exit 1'
+
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/entrypoint.sh"]

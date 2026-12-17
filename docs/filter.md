@@ -110,7 +110,7 @@ grep -E '^\s*Filter' /etc/tinyproxy/tinyproxy.conf
 
 | 部署方式 | 做法 |
 | --- | --- |
-| 镜像 | `tinyproxy/Dockerfile` 里 `COPY filter /etc/tinyproxy/filter`（已内置） |
+| 镜像 | 根目录 `Dockerfile` 里 `COPY tinyproxy/filter /etc/tinyproxy/filter`（已内置） |
 | 开发 compose | `docker-compose.dev.yml` 挂载 `./tinyproxy/filter:/etc/tinyproxy/filter:ro` |
 | 生产 compose | `docker-compose.yml` 挂载 `${TINYPROXY_FILTER:-./tinyproxy/filter}:/etc/tinyproxy/filter:ro` |
 | Kubernetes | ConfigMap 增加 `filter` 键；Deployment 的 `config` 卷 `items` 增加一项，并挂到 `/etc/tinyproxy/filter` |
@@ -161,4 +161,4 @@ tinyproxy_log_denied_total{reason="filter"}
 - **文件不存在 = 启动失败**。`src/filter.c` 里 `fopen` 失败直接 `exit(EX_DATAERR)`：容器起不来，K8s 表现为 `CrashLoopBackOff`。
 - **正则非法 = 启动失败**。规则文件里的坏规则同样会让进程退出（`Bad regex in ...: line N`）。
 - **规则里不能有空格**，否则会被静默截断成半截规则。
-- **白名单与 `Allow 0.0.0.0/0` 不矛盾**：一个管目标站点，一个管客户端来源，彼此独立。
+- **`Filter` 与 `Allow` 不矛盾**：一个管目标站点，一个管客户端来源，彼此独立。合并镜像里 exporter 走 `127.0.0.1`，`Allow 127.0.0.1` 长期有效。

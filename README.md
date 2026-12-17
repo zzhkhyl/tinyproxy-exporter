@@ -5,11 +5,12 @@
 [![CI](https://github.com/zzhkhyl/tinyproxy-exporter/actions/workflows/ci.yml/badge.svg)](https://github.com/zzhkhyl/tinyproxy-exporter/actions/workflows/ci.yml)
 [![Release](https://github.com/zzhkhyl/tinyproxy-exporter/actions/workflows/release.yml/badge.svg)](https://github.com/zzhkhyl/tinyproxy-exporter/actions/workflows/release.yml)
 
-把 Tinyproxy 的运行数据以 Prometheus 格式暴露出来的一套可部署方案：
+把 Tinyproxy 的运行数据以 Prometheus 格式暴露出来的一套可部署方案。**tinyproxy 与 exporter 运行在同一个容器里**：exporter 通过 `127.0.0.1:8888` 访问代理、读取同一个容器内的日志文件，因此启用来源白名单（`Allow`）时不再需要为 exporter 单独放行一个随容器重建而变化的随机 IP。
 
-- `tinyproxy/` —— 基于 Alpine 定制的 Tinyproxy 容器镜像，默认监听 `8888`，开启 `StatHost` 统计页与详细日志，并带一份机器可读的统计页模板。
+- `Dockerfile` —— 合并镜像：静态编译的 Go exporter + Alpine 上 `apk add` 的 tinyproxy，由 `tini` + `entrypoint.sh` 监督两个进程。
+- `tinyproxy/` —— 镜像内使用的 `tinyproxy.conf`、机器可读的 `StatFile` 模板与过滤规则。
 - `exporter/` —— Go 编写的 Prometheus Exporter，通过**统计页抓取**与**日志增量解析**两条独立通道采集指标，在 `/metrics` 暴露。
-- `docker-compose.yml` / `docker-compose.dev.yml` —— 生产与开发测试两套双容器编排。
+- `docker-compose.yml` / `docker-compose.dev.yml` —— 生产与开发测试两套单容器编排。
 - `k8s/`、`prometheus/`、`grafana/` —— 单文件 Kubernetes 清单、抓取示例与可直接导入的 Grafana 仪表盘。
 
 > 用于对齐解析规则的 `tinyproxy-master/`（上游源码副本，GPL-2.0）不参与构建，也不包含在本仓库中，见 [`.gitignore`](.gitignore)。
@@ -31,26 +32,24 @@
 
 ```mermaid
 flowchart LR
-  subgraph TP["tinyproxy 容器 :8888"]
-    TPX["tinyproxy -d"]
+  subgraph C["tinyproxy-exporter 容器（同一网络命名空间）"]
+    TPX["tinyproxy -d :8888"]
     LOGF[("tinyproxy.log 0644")]
     STATF["statpage.txt 模板"]
-    STATF --> TPX
-    TPX --> LOGF
-  end
-  subgraph EX["exporter 容器 :9119"]
     ST["统计页采集器"]
     LP["日志 tail 解析器"]
     TF["接口流量采集（可选）"]
     SN["指标快照"]
     CO["Prometheus Collector"]
+    STATF --> TPX
+    TPX --> LOGF
+    ST -->|"loopback GET http://tinyproxy.stats/"| TPX
+    LP -->|"读取同一文件系统"| LOGF
     ST --> SN
     LP --> SN
     TF --> SN
     SN --> CO
   end
-  ST -->|"经代理 GET http://tinyproxy.stats/"| TPX
-  LP -->|"只读挂载共享卷"| LOGF
   CO -->|"GET /metrics"| PROM["Prometheus"]
   PROM --> GRAF["Grafana"]
 ```
@@ -108,7 +107,7 @@ docker compose -f docker-compose.dev.yml up -d --build
 
 ## 开发测试与生产部署
 
-仓库里有三套等价的部署方式，生产侧镜像统一来自 GHCR 的 `ghcr.io/<owner>/tinyproxy` 与 `ghcr.io/<owner>/tinyproxy-exporter`（`<owner>` 即仓库所属账号）：
+仓库里有三套等价的部署方式，它们都使用同一个合并镜像 `ghcr.io/<owner>/tinyproxy-exporter`（`<owner>` 即仓库所属账号）：
 
 | 配置 | 用途 | 镜像 |
 | --- | --- | --- |
@@ -168,7 +167,7 @@ Makefile 对应 `make up` / `make up-dev`（`down` / `down-dev`、`logs` / `logs
 | `EXPORTER_METRICS_PATH` | `/metrics` | 指标路径 |
 | `LOG_LEVEL` | `info` | `debug`/`info`/`warn`/`error` |
 | `TINYPROXY_STATS_ENABLED` | `true` | 是否启用统计页通道 |
-| `TINYPROXY_PROXY_URL` | `http://tinyproxy:8888` | 代理地址（统计页请求经此发出） |
+| `TINYPROXY_PROXY_URL` | `http://127.0.0.1:8888` | 代理地址（统计页请求经此发出）；合并镜像内走 loopback |
 | `TINYPROXY_STATS_HOST` | `tinyproxy.stats` | 必须与 `tinyproxy.conf` 的 `StatHost` 一致 |
 | `TINYPROXY_STATS_INTERVAL` | `15s` | 统计页抓取周期 |
 | `TINYPROXY_STATS_TIMEOUT` | `5s` | 统计页抓取超时 |
@@ -209,7 +208,7 @@ scrape_configs:
   for: 10m
 ```
 
-**注意**：容器健康检查探测的是 Exporter 本身（`/metrics`），不代表 tinyproxy 正常；tinyproxy 的状态请用 `tinyproxy_up` / `tinyproxy_exporter_source_up` 判断。`/healthz` 在全部数据源不可用时会返回 503。
+**注意**：容器健康检查探测的是 Exporter 本身（`/metrics`），不代表 tinyproxy 正常；tinyproxy 的状态请用 `tinyproxy_up` / `tinyproxy_exporter_source_up` 判断。tinyproxy 进程崩溃会让整个容器退出（见[运维注意事项](docs/operations.md)），此时指标会消失，应由 Prometheus 的 `up` 告警兜底。`/healthz` 在全部数据源不可用时会返回 503。
 
 ---
 
@@ -221,16 +220,17 @@ scrape_configs:
 kubectl apply -f k8s/tinyproxy.yaml
 ```
 
-内含 Namespace、ConfigMap（`tinyproxy.conf`）、Deployment（tinyproxy + Exporter 双容器）、两个 Service（`tinyproxy:8888`、`tinyproxy-exporter:9119`），以及需要 Prometheus Operator CRD 的 ServiceMonitor 与 PrometheusRule。tinyproxy 与 Exporter 必须共享日志卷，而 `emptyDir` 只能在同一 Pod 内共享，所以二者同处一个 Pod。
+内含 Namespace、ConfigMap（`tinyproxy.conf`）、Deployment（单容器同时运行 tinyproxy 与 Exporter）、两个 Service（`tinyproxy:8888`、`tinyproxy-exporter:9119`），以及需要 Prometheus Operator CRD 的 ServiceMonitor 与 PrometheusRule。
 
 **注意**：
 
-- 镜像取自 GHCR 的 `ghcr.io/<owner>/tinyproxy:latest` 与 `ghcr.io/<owner>/tinyproxy-exporter:latest`（`<owner>` 即仓库所属账号），并配 `imagePullPolicy: Always`（`latest` 会随发布移动，必须每次重新拉取）。包需为 Public，否则要在集群里配置 `imagePullSecrets`；私有化部署可改成内网 registry 地址；本地调试可临时换回 `tinyproxy:local`（先 `kind load docker-image` / `minikube image load`）。
+- 镜像取自 GHCR 的 `ghcr.io/<owner>/tinyproxy-exporter:latest`（`<owner>` 即仓库所属账号），并配 `imagePullPolicy: Always`（`latest` 会随发布移动，必须每次重新拉取）。包需为 Public，否则要在集群里配置 `imagePullSecrets`；私有化部署可改成内网 registry 地址；本地调试可临时换回 `tinyproxy-exporter:local`（先 `kind load docker-image` / `minikube image load`）。
 - 文件末尾的 ServiceMonitor 与 PrometheusRule 依赖 Prometheus Operator CRD（kube-prometheus-stack 等）。没有 CRD 时把最后两个文档删掉再 apply，Prometheus 会改用 Pod 上的 `prometheus.io/scrape` 注解发现指标。
 - 若 Prometheus CR 限制了 `serviceMonitorSelector` / `ruleSelector`，需给两个监控对象的 `metadata.labels` 补上匹配标签（例如 `release: kube-prometheus-stack`）；此外，当 Prometheus 与 ServiceMonitor 不在同一命名空间时，还需让 `serviceMonitorNamespaceSelector` 覆盖 `tinyproxy`。
 - ConfigMap 以 `subPath` 挂载，改动不会自动进入运行中的 Pod：`kubectl rollout restart deployment/tinyproxy -n tinyproxy`。
 - 日志卷是 `emptyDir`，Pod 重建即清空，Exporter 的日志类计数随之从零开始（Prometheus 按 counter reset 处理）。需要日志留存请改用 PVC。
-- 改动 `StatHost` / `StatFile` / `LogFile` / `LogLevel` 时，必须与 Exporter 容器上的 `TINYPROXY_STATS_HOST` / `TINYPROXY_LOG_PATH` 保持同步，否则统计页或日志指标会静默失效。
+- 改动 `StatHost` / `StatFile` / `LogFile` / `LogLevel` 时，必须与同一容器里的 `TINYPROXY_STATS_HOST` / `TINYPROXY_LOG_PATH` 保持同步，否则统计页或日志指标会静默失效。
+- ConfigMap 里的 `Allow` 只需固定放行 `127.0.0.1`（exporter 与探针都在容器内），不再需要为每次重建都变化的 Pod IP 维护白名单；集群客户端网段按实际情况添加。
 
 ---
 
@@ -246,7 +246,7 @@ kubectl apply -f k8s/tinyproxy.yaml
 
 - **统计页**：经代理请求 `http://tinyproxy.stats/`（`StatHost`），取得 5 个进程内计数。
 - **日志**：tail `tinyproxy.log`，分类出请求、拒绝、错误等计数。
-- **接口流量**（可选）：读 `/proc/net/dev`，仅在 Exporter 与代理共享网络命名空间时才代表代理流量。
+- **接口流量**（可选）：读 `/proc/net/dev`。合并镜像里 Exporter 与代理共享网络命名空间，开启后 `eth0` 的计数即本容器的收发量（含 Prometheus 抓取 `/metrics` 本身）。
 
 tinyproxy 本身不统计任何字节数。能拿到什么、拿不到什么，以及接入机制的细节（日志级别、文件权限、自抓取隔离等）见：
 
@@ -262,8 +262,8 @@ tinyproxy 本身不统计任何字节数。能拿到什么、拿不到什么，�
 **为什么拿不到流量字节数？**
 tinyproxy 本身不统计、也不记录任何字节，统计页模板里也没有可用的字节字段。两条替代路径见 [docs/traffic.md](docs/traffic.md)。
 
-**为什么 tinyproxy 和 Exporter 挤在同一个 Pod / 同一个 compose 项目里？**
-Exporter 必须读代理的日志文件，而 `emptyDir` 与 compose 的命名卷只能在同一 Pod / 同一 project 内共享，拆开这条通道就断了。
+**为什么 tinyproxy 和 Exporter 合并成一个容器？**
+两个原因。其一是日志：Exporter 必须读代理同一个文件系统的日志。其二是白名单：启用 `Allow` 后，双容器里的 Exporter 会以一个随重建变化的容器 IP 出现，必须反复调整允许列表；合并后 Exporter 走 `127.0.0.1:8888`，`Allow 127.0.0.1` 永久有效。代价是两个进程共用一个重启单元：任一进程退出，容器随之退出并由编排系统重启。
 
 **健康检查为什么探 `/metrics` 而不是 `/healthz`？**
 `/healthz` 在数据源不可用时返回 503，拿它当存活探针会把 Pod 踢出 Endpoints，反而丢掉"tinyproxy 不可观测"这个信号。`/metrics` 始终返回 200。
@@ -273,6 +273,9 @@ Exporter 必须读代理的日志文件，而 `emptyDir` 与 compose 的命名�
 
 **怎么限制能访问哪些站点？**
 默认不限制。要限制就启用 `Filter` 白名单（默认是注释状态，取消注释即可）；它和管客户端来源的 `Allow` 是两回事。**启用前务必读 [docs/filter.md](docs/filter.md) 里 StatHost 那一条**——白名单漏放行 StatHost 会让健康检查与 exporter 一起失效。
+
+**怎么限制谁能使用代理（`Allow`）？**
+`Allow` 管客户端来源，与管目标站点的 `Filter` 独立。合并镜像里 exporter 与健康检查都来自 `127.0.0.1`，所以 `Allow 127.0.0.1` 就能覆盖监控自身的请求；再按需添加真实客户端网段（从宿主机访问已发布端口时，来源通常是 Docker 网关地址）。默认值与收紧建议见 [docs/operations.md](docs/operations.md)。
 
 ---
 
@@ -290,7 +293,7 @@ make test          # go test -race -count=1 ./...
 make vet           # go vet ./...
 make build         # 编译
 make binary-linux  # 交叉编译静态二进制（供 Dockerfile.slim 使用）
-make images        # 构建两个镜像
+make images        # 构建合并镜像
 make up / down         # 生产 compose 启停（GHCR 的 latest 镜像）
 make up-dev / down-dev # 开发测试 compose 启停（本地构建）
 ```
@@ -301,32 +304,32 @@ Exporter 依赖 `github.com/prometheus/client_golang`，仅使用标准库 `net/
 
 ```bash
 make binary-linux      # 本机编译
-make images-offline    # 用 exporter/Dockerfile.slim 打包（只需 alpine 基础镜像）
+make images-offline    # 用根目录 Dockerfile.slim 打包合并镜像（只需 alpine 基础镜像）
 ```
 
 ---
 
 ## 发布镜像到 GHCR
 
-推送一个 `v*` tag 就会触发 [`.github/workflows/release.yml`](.github/workflows/release.yml)，构建两个镜像并推送到 GitHub Container Registry：
+推送一个 `v*` tag 就会触发 [`.github/workflows/release.yml`](.github/workflows/release.yml)，构建**一个合并镜像**并推送到 GitHub Container Registry：
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
-**两个镜像的版本是各自独立的**，别把它们当成一套版本号：
+镜像 tag 跟随你手动打的 git tag。镜像里还打包了一个由 Alpine 仓库决定的**上游 tinyproxy 版本**，它无法用仓库 tag 表达，因此写进 OCI label（`io.github.zzhkhyl.tinyproxy.version`）与 `/etc/tinyproxy/VERSION`，运行时也能从 `tinyproxy_stathost_info{version=...}` 指标看到：
 
-| 镜像 | tag 来源 | 产物示例 |
+| 项 | 来源 | 示例 |
 | --- | --- | --- |
-| `tinyproxy-exporter` | 你手动打的 git tag | `:1.0.0`、`:latest` |
-| `tinyproxy` | 基础镜像（Alpine 仓库）里的**上游 tinyproxy 版本** | `:1.11.3`、`:latest` |
+| 镜像 tag | 你手动打的 git tag | `:0.3.0`、`:latest` |
+| 内含 tinyproxy | 基础镜像（Alpine 仓库）里的上游包版本 | `1.11.3` |
 
-两个镜像都只推**精确版本**与 `:latest`，不推 `:1.0` / `:1` 这类浮动 tag。`:latest` 之外想固定版本就直接写完整版本号；浮动别名只是多一个每次升级都要跟着动、却不带来新信息的引用。
+镜像只推**精确版本**与 `:latest`，不推 `:0.3` / `:0` 这类浮动 tag。`:latest` 之外想固定版本就直接写完整版本号；浮动别名只是多一个每次升级都要跟着动、却不带来新信息的引用。
 
-tinyproxy 镜像是 `apk add tinyproxy` 装出来的，它装到哪个版本由基础镜像的仓库决定，和本仓库的 tag 没有对应关系，所以 tag 跟随上游。workflow 会在构建前起一个基础镜像把版本问出来，作为 `TINYPROXY_VERSION` 传给 `tinyproxy/Dockerfile`：它既用于打 tag，也用于校验——镜像里实际装到的版本与 tag 不符时直接让构建失败，宁可发不出去，也不发一个标错版本的镜像。
+tinyproxy 是 `apk add tinyproxy` 装出来的，装到哪个版本由基础镜像的仓库决定。workflow 会在构建前起一个基础镜像把版本问出来，作为 `TINYPROXY_VERSION` 传给根目录 `Dockerfile`：它既用于写 label，也用于校验——镜像里实际装到的版本与传入值不符时直接让构建失败，宁可发不出去，也不发一个标错内容的镜像。
 
-本地想知道当前上游版本（就是该给 tinyproxy 镜像打的 tag）：
+本地想知道镜像里会装到哪个 tinyproxy 版本：
 
 ```bash
 make upstream-version     # 形如 tinyproxy-1.11.2-r0，其中 1.11.2 就是该打的 tag
@@ -338,10 +341,11 @@ make upstream-version     # 形如 tinyproxy-1.11.2-r0，其中 1.11.2 就是该
 
 注意事项：
 
-- **首次发布后**到仓库的 **Packages** 页面，把 `tinyproxy` 与 `tinyproxy-exporter` 两个包的可见性改成 **Public**，否则匿名拉取（以及 K8s 节点拉取）会失败。
-- tag 必须以 `v` 开头且是**完整三位** semver（如 `v1.0.0`）：不打 `v` 开头不会触发，`v1.0` 这种缺 patch 的会被 metadata-action 静默跳过、只发出 `:latest` 而不报错。这条只约束 exporter 镜像。
-- 预发布 tag（如 `v1.0.0-rc.1`）不会覆盖 exporter 的 `latest`；tinyproxy 的 `latest` 与 tag 无关，始终指向上游最新版本。
-- 想在不发新版本的情况下把 tinyproxy 镜像同步到上游最新（例如 Alpine 把包从 `1.11.2-r1` 升到了 `1.11.3-r0`），在 Actions 页面手动触发该 workflow 并选择 `main` 即可，此时 exporter 会被跳过。
+- **首次发布后**到仓库的 **Packages** 页面，把 `tinyproxy-exporter` 包的可见性改成 **Public**，否则匿名拉取（以及 K8s 节点拉取）会失败。
+- tag 必须以 `v` 开头且是**完整三位** semver（如 `v1.0.0`）：不打 `v` 开头不会触发，`v1.0` 这种缺 patch 的会被 metadata-action 静默跳过、只发出 `:latest` 而不报错。
+- 预发布 tag（如 `v1.0.0-rc.1`）不会覆盖 `latest`。
+- 合并后不再单独发布 `tinyproxy` 镜像。旧的 `ghcr.io/<owner>/tinyproxy` 包停止更新，但已发布的 tag 仍保留，可用于回滚。
+- `workflow_dispatch` 只有选 tag 才有意义（版本号来自 tag）。选 `main` 时上游版本解析与镜像构建都会跳过——合并后无法在不发布 exporter 的情况下单独刷新 tinyproxy。
 
 ---
 
@@ -365,8 +369,8 @@ make upstream-version     # 形如 tinyproxy-1.11.2-r0，其中 1.11.2 就是该
 ```
 .
 ├── .github/
-│   ├── workflows/ci.yml        # push/PR：gofmt、vet、单测与清单校验
-│   ├── workflows/release.yml   # 打 tag 时构建两个镜像并推送 GHCR
+│   ├── workflows/ci.yml        # push/PR：gofmt、vet、单测、镜像构建冒烟与清单校验
+│   ├── workflows/release.yml   # 打 tag 时构建合并镜像并推送 GHCR
 │   ├── ISSUE_TEMPLATE/         # bug / feature 表单
 │   └── PULL_REQUEST_TEMPLATE.md
 ├── .gitignore
@@ -379,6 +383,10 @@ make upstream-version     # 形如 tinyproxy-1.11.2-r0，其中 1.11.2 就是该
 ├── README.md
 ├── SECURITY.md
 ├── .env.example                # 全部环境变量与默认值
+├── .dockerignore               # 合并镜像以仓库根为构建上下文
+├── Dockerfile                  # 合并镜像：Go builder → alpine + tinyproxy
+├── Dockerfile.slim             # 离线降级：打包本地已编译的二进制
+├── entrypoint.sh               # 单容器 supervisor（tini → tinyproxy + exporter）
 ├── docker-compose.yml          # 生产部署：GHCR 的 latest 镜像
 ├── docker-compose.dev.yml      # 开发测试：本地构建 + 绑定挂载配置/日志
 ├── docs/
@@ -389,14 +397,10 @@ make upstream-version     # 形如 tinyproxy-1.11.2-r0，其中 1.11.2 就是该
 │   ├── operations.md           # 运维注意事项
 │   └── limitations.md          # 已验证内容与已知限制
 ├── tinyproxy/
-│   ├── Dockerfile              # alpine + apk add tinyproxy
 │   ├── tinyproxy.conf          # User/Port/Listen/StatHost/StatFile/LogFile/LogLevel/Allow（Filter 默认注释）
 │   ├── filter                  # 过滤规则（白名单），默认不生效，见 docs/filter.md
-│   ├── statpage.txt            # 机器可读的 StatFile 模板
-│   └── entrypoint.sh           # 日志卷权限准备 + exec tinyproxy
+│   └── statpage.txt            # 机器可读的 StatFile 模板
 ├── exporter/
-│   ├── Dockerfile              # 多阶段构建（golang → alpine）
-│   ├── Dockerfile.slim         # 离线降级：打包本地已编译二进制
 │   ├── go.mod / go.sum
 │   ├── main.go                 # 装配、HTTP 路由、优雅关闭
 │   ├── config/                 # 环境变量解析与校验
@@ -421,4 +425,4 @@ make upstream-version     # 形如 tinyproxy-1.11.2-r0，其中 1.11.2 就是该
 
 本项目（Exporter 源码、部署清单与文档）采用 [MIT 许可证](LICENSE)。
 
-注意：tinyproxy 本身是 [GPL-2.0](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html)。`tinyproxy/Dockerfile` 构建出的镜像在 alpine 上安装了 tinyproxy 包，分发该镜像需遵守 GPL-2.0；本仓库不包含它的源码。
+注意：tinyproxy 本身是 [GPL-2.0](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html)。根目录 `Dockerfile` 构建出的镜像在 alpine 上安装了 tinyproxy 包，分发该镜像需遵守 GPL-2.0；本仓库不包含它的源码。

@@ -1,17 +1,15 @@
 # 运维注意事项
 
 - **日志轮转**：遵循日志文件的大小回退（`copytruncate`）与 inode 变化（`create`）两种轮转方式，也不会因日志缺失而退出（Exporter 可以先于 tinyproxy 启动）。
-- **开放的代理**：`tinyproxy.conf` 里 `Allow 0.0.0.0/0` 是为了让 Docker 客户端可用；一旦出现任何 `Allow`/`Deny`，tinyproxy 的默认策略就变成拒绝。生产环境请收紧，例如 `Allow 172.16.0.0/12` + `Allow 127.0.0.1`，并避免把 `8888` 暴露到公网。
+- **进程模型**：单个容器里由 `tini` + `entrypoint.sh` 监督两个进程。任一进程退出，另一个会被停止，容器随之退出，由 `restart` / Deployment 负责重启；因此 tinyproxy 崩溃期间不会再有 exporter 指标，告警应同时依赖 Prometheus 的 `up`。
+- **来源白名单**：exporter 与探针都走 `127.0.0.1`，仓库自带的 `tinyproxy.conf` 默认放行 `127.0.0.1` 与三个私有网段（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`），用于覆盖从宿主机访问已发布端口时出现的 Docker 网关 / VM 地址。一旦出现任何 `Allow`/`Deny`，tinyproxy 的默认策略就变成拒绝；生产环境请按实际客户端网段收紧，并避免把 `8888` 暴露到公网。
 - **站点过滤**：默认不启用。要限制能访问哪些站点需手动启用 `Filter`（与 `Allow` 是两回事）；启用时白名单必须放行 StatHost，否则健康检查与 exporter 会一起失效，详见 [过滤配置](filter.md)。
-- **权限**：Exporter 容器以非 root（uid 10001）运行，日志卷以只读方式挂载。
-- **不是 root**：tinyproxy 以 root 启动只为绑定端口，随后按 `User`/`Group` 指令降权到 `tinyproxy`。
+- **权限**：exporter 由 entrypoint 以非 root（uid 10001）运行；tinyproxy 按 `User`/`Group` 降权到 `tinyproxy`。两者读写同一个日志目录，entrypoint 负责把日志文件预创建为 `0644`。
+- **不是 root**：容器以 root 启动，tinyproxy 绑定端口后自行降权，exporter 由 `su-exec` 切换用户。
 
 ## 升级镜像
 
-生产 compose 与 Kubernetes 都用 GHCR 的 `latest`。两个镜像的版本线是独立的，升级时要分别看：
-
-- `tinyproxy-exporter:latest` 随本仓库的每次发布移动（手动打的 `v*` tag）。
-- `tinyproxy:latest` 随**上游 tinyproxy 版本**移动，也就是基础镜像的 Alpine 仓库里的包版本。上游升版本时（比如 `1.11.2-r0` 到 `1.11.3-r0`），需要重新触发一次 release workflow 才会同步。
+生产 compose 与 Kubernetes 都用同一个合并镜像的 GHCR `latest`。它对应本仓库最近一次 `v*` 发布，并同时带上那次构建时的上游 tinyproxy 版本。
 
 ```bash
 # 生产 compose
@@ -21,10 +19,10 @@ docker compose pull && docker compose up -d
 kubectl rollout restart deployment/tinyproxy -n tinyproxy
 ```
 
-想知道某个 `tinyproxy` 镜像里装的是哪个上游版本（tag 与内容已由构建强制一致，这里只是核对）：
+想知道某个镜像里装的是哪个上游 tinyproxy 版本（构建时已校验过一致性，这里只是核对）：
 
 ```bash
-docker run --rm ghcr.io/<owner>/tinyproxy:latest cat /etc/tinyproxy/VERSION
+docker run --rm ghcr.io/<owner>/tinyproxy-exporter:latest cat /etc/tinyproxy/VERSION
 ```
 
-要固定版本而不是跟 `latest`，生产上直接写 tag 即可：exporter 用本仓库的 tag（如 `:1.0.0`），tinyproxy 用上游版本（如 `:1.11.2`）。
+要固定版本而不是跟 `latest`，直接写本仓库的完整 tag，例如 `:0.3.0`。

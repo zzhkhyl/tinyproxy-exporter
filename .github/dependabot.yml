@@ -26,20 +26,10 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
 
-  # 基础镜像：alpine 的小版本漂移与安全更新。
-  # groups 只在同一 directory 内生效，跨目录合并不了，所以两个目录各配一份。
+  # 基础镜像：alpine / golang builder 的小版本漂移与安全更新。
+  # 合并镜像的 Dockerfile 与 Dockerfile.slim 都在仓库根目录。
   - package-ecosystem: docker
-    directory: /tinyproxy
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 10
-    groups:
-      docker-images:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
-
-  - package-ecosystem: docker
-    directory: /exporter
+    directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 10

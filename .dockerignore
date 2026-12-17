@@ -1,0 +1,35 @@
+# Build context is the repository root (the image bundles both tinyproxy and
+# the exporter). Keep the context small and free of local state.
+
+.git
+.github
+.gitignore
+.env
+.env.*
+
+# Local reference copy of the upstream tinyproxy sources.
+tinyproxy-master
+
+# Deployment and documentation artifacts: not needed by either Dockerfile.
+docs
+grafana
+k8s
+prometheus
+*.md
+LICENSE
+CODE_OF_CONDUCT.md
+CONTRIBUTING.md
+SECURITY.md
+CHANGELOG.md
+.golangci.yml
+
+# Host-local build/test artifacts. NOTE: exporter/bin/ is deliberately *not*
+# ignored -- Dockerfile.slim packages the locally prebuilt binary from there.
+coverage.out
+*.test
+data
+
+# Editor and OS noise.
+.DS_Store
+.idea
+.vscode

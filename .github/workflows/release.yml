@@ -1,35 +1,40 @@
-# 打 tag 即发布：构建 tinyproxy 与 tinyproxy-exporter 两个镜像并推送到 GitHub Container Registry。
+# 打 tag 即发布：构建合并后的 tinyproxy + exporter 单镜像并推送到 GitHub Container Registry。
 #
-#   git tag v0.2.0
-#   git push origin v0.2.0
+#   git tag v0.3.0
+#   git push origin v0.3.0
 #
-# 两个镜像的版本互不相干，tag 的来源也就不同：
+# 镜像里同时包含两个上游版本：
 #
-#   tinyproxy-exporter  跟随本仓库手动打的 git tag
-#                       v0.2.0 -> :0.2.0, :latest
-#   tinyproxy           跟随上游 tinyproxy 的版本（即 Alpine 仓库里的包版本）
-#                       1.11.3 -> :1.11.3, :latest
+#   镜像 tag              跟随本仓库手动打的 git tag
+#                         v0.3.0 -> :0.3.0, :latest
+#   内含 tinyproxy 版本   跟随 Alpine 仓库里的包版本（如 1.11.3），写进
+#                         OCI label 与 /etc/tinyproxy/VERSION，也出现在
+#                         tinyproxy_stathost_info{version=...} 指标里
 #
-# 两者都只推精确版本与 latest，不推 {{major}}.{{minor}} / {{major}} 浮动 tag。
+# 只推精确版本与 latest，不推 {{major}}.{{minor}} / {{major}} 浮动 tag。
 #
-# tinyproxy 镜像是 `apk add tinyproxy` 装出来的，它的版本由基础镜像的仓库决定，跟本
-# 仓库的 tag 没有任何对应关系；用仓库 tag 去命名它只会误导用户。所以 upstream job 在
-# 构建前现查上游版本，一路传给 Dockerfile：既当 tag，也当校验依据（镜像内实际装到的
-# 版本与 tag 不符就让构建失败）。
+# tinyproxy 是 `apk add tinyproxy` 装出来的，版本由基础镜像的仓库决定，跟本仓库
+# 的 tag 没有对应关系，因此不能拿它当镜像 tag。upstream job 仍会在构建前现查
+# 上游版本，一路传给 Dockerfile：既写进 label，也当校验依据（镜像内实际装到的
+# 版本与传入值不符就让构建失败）。
+#
+# 合并后不再单独发布 tinyproxy 镜像；旧的 ghcr.io/<owner>/tinyproxy 包停止更新，
+# 但已发布的 tag 仍保留在 GHCR 上，可用于回滚。
 #
 # 无需额外配置：GHCR 用仓库内置的 GITHUB_TOKEN 登录，命名空间就是仓库 owner。
 # 唯一可选的 Variable（Settings -> Secrets and variables -> Actions -> Variables）：
 #   APK_MIRROR   受限网络下的 Alpine 镜像源，如 https://mirrors.aliyun.com/alpine
 #
-# 首次发布后到仓库的 Packages 页面把这两个包的可见性设为 Public，否则匿名拉取会失败。
+# 首次发布后到仓库的 Packages 页面把镜像可见性设为 Public，否则匿名拉取会失败。
+# workflow_dispatch 只有选 tag 才有意义（版本号来自 tag）；选 main 时整个 workflow
+# 会跳过——合并后无法在不发布 exporter 的情况下单独刷新 tinyproxy。
 name: release
 
 on:
   push:
     tags:
       - "v*"
-  # 允许在 Actions 页面手动触发。选 tag 即补发该次发布；选 main 可单独把 tinyproxy
-  # 镜像同步到上游最新版本（exporter 侧此时没有可用的 semver，会跳过 exporter job）。
+  # 允许在 Actions 页面手动触发，选中已存在的 tag 即可补发该次发布。
   workflow_dispatch:
 
 # 推送 GHCR 需要 packages: write，其余保持最小权限。
@@ -53,6 +58,8 @@ jobs:
   # 基础镜像装一次、问它要事实，而不是在本仓库维护一份会过期的版本表。
   # ---------------------------------------------------------------------------
   upstream:
+    # 合并镜像的 tag 来自仓库 tag；没有 tag 就没有可发布的版本号。
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     outputs:
       # 形如 1.11.2（已剥掉 Alpine 的包修订号 -r0）。
@@ -66,10 +73,11 @@ jobs:
         run: |
           set -euo pipefail
 
-          # 基础镜像以 tinyproxy/Dockerfile 为准，避免这里和那里各写一份而漂移。
-          base="$(sed -n 's/^FROM[[:space:]]\{1,\}\(alpine:[^[:space:]]*\).*/\1/p' tinyproxy/Dockerfile | head -n1)"
+          # 基础镜像以根目录 Dockerfile 的 runtime stage 为准，避免这里和那里
+          # 各写一份而漂移。
+          base="$(sed -n 's/^FROM[[:space:]]\{1,\}\(alpine:[^[:space:]]*\).*/\1/p' Dockerfile | head -n1)"
           if [ -z "${base}" ]; then
-            echo "无法从 tinyproxy/Dockerfile 解析出 Alpine 基础镜像" >&2
+            echo "无法从 Dockerfile 解析出 Alpine 基础镜像" >&2
             exit 1
           fi
           echo "基础镜像：${base}"
@@ -87,22 +95,18 @@ jobs:
           version="${version%-r*}"   # 1.11.2-r0 -> 1.11.2，-rN 是 Alpine 的打包修订号
           echo "上游 tinyproxy 版本：${version}"
 
-          # 下面要用 semver 派生出 1.11 / 1 这样的浮动 tag，不是 semver 就当场停下，
-          # 让版本格式的变化显式地暴露出来，而不是悄悄发出一堆错 tag。
           if ! printf '%s' "${version}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "上游版本 '${version}' 不是 semver，请检查 tinyproxy/Dockerfile 的基础镜像" >&2
+            echo "上游版本 '${version}' 不是 semver，请检查 Dockerfile 的基础镜像" >&2
             exit 1
           fi
 
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
   # ---------------------------------------------------------------------------
-  # exporter：版本就是本仓库手动打的 tag。
+  # 合并镜像：版本就是本仓库手动打的 tag。
   # ---------------------------------------------------------------------------
-  exporter:
-    # exporter 的版本来自仓库 tag，没推 tag（例如只手动 dispatch main 去刷新 tinyproxy）
-    # 就没有可用的版本号，直接跳过，而不是拿分支名当版本发出去。
-    if: startsWith(github.ref, 'refs/tags/v')
+  image:
+    needs: upstream
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -122,84 +126,36 @@ jobs:
       - id: builddate
         run: echo "value=$(git log -1 --format=%cI)" >> "$GITHUB_OUTPUT"
 
-      # v0.2.0 -> 0.2.0 / latest，并写入 OCI 标签。
-      # 不打任何浮动 tag（{{major}}.{{minor}} / {{major}}）：exporter 与镜像一一对应，
-      # 精确到补丁号的 tag 已经表达全部信息，:0.2 只是个每次升级补丁都要跟着同步、
-      # 却不会带来任何信息量的别名。
+      # v0.3.0 -> 0.3.0 / latest，并写入 OCI 标签。
+      # 不打任何浮动 tag（{{major}}.{{minor}} / {{major}}）：镜像与 tag 一一对应，
+      # 精确到补丁号的 tag 已经表达全部信息。
       - id: meta
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.NAMESPACE }}/tinyproxy-exporter
           tags: |
             type=semver,pattern={{version}}
-            # 预发布 tag（如 v0.2.0-rc.1）不覆盖 latest。
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+            # 预发布 tag（如 v0.3.0-rc.1）不覆盖 latest。
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
           labels: |
             org.opencontainers.image.version=${{ github.ref_name }}
             org.opencontainers.image.revision=${{ github.sha }}
+            io.github.zzhkhyl.tinyproxy.version=${{ needs.upstream.outputs.tinyproxy }}
 
       - uses: docker/build-push-action@v7
         with:
-          context: ./exporter
+          # 合并镜像需要同时看到 exporter/ 与 tinyproxy/，所以上下文是仓库根。
+          context: .
+          file: ./Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          # exporter/Dockerfile 用它注入二进制的 -X main.version / -X main.revision /
-          # -X main.buildDate，于是启动日志、/healthz 与 / 页面报出的版本与镜像
-          # tag 同源，都是这个手动打的 tag。
-          build-args: |
-            APK_MIRROR=${{ vars.APK_MIRROR }}
-            VERSION=${{ github.ref_name }}
-            REVISION=${{ github.sha }}
-            BUILD_DATE=${{ steps.builddate.outputs.value }}
-          cache-from: type=gha,scope=exporter
-          cache-to: type=gha,mode=max,scope=exporter
-
-  # ---------------------------------------------------------------------------
-  # tinyproxy：版本就是上游版本，与本次推的是什么 tag 无关。latest 恒指向上游最新。
-  # ---------------------------------------------------------------------------
-  tinyproxy:
-    needs: upstream
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
-
-      - uses: docker/login-action@v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # 1.11.3 -> 1.11.3 / latest。tag 完全由上游版本决定，所以不依赖本次 ref
-      # 是不是 semver 形态的 tag。不打 {{major}}.{{minor}} / {{major}} 浮动 tag：
-      # 这个镜像只是把上游二进制换个下载源，行为完全由上游决定，由我们额外维护
-      # 一层「兼容边界」承诺没有意义，反而会让人误以为 1.11 是受控的滚动版本。
-      - id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.NAMESPACE }}/tinyproxy
-          tags: |
-            type=raw,value=${{ needs.upstream.outputs.tinyproxy }}
-            type=raw,value=latest
-          labels: |
-            org.opencontainers.image.version=${{ needs.upstream.outputs.tinyproxy }}
-            org.opencontainers.image.revision=${{ github.sha }}
-
-      - uses: docker/build-push-action@v7
-        with:
-          context: ./tinyproxy
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          # TINYPROXY_VERSION 既是上述 tag 的来源，也是 Dockerfile 的校验基准：
-          # 装到的版本对不上就直接构建失败，宁可发不出去也不发出一个标错版本的镜像。
           build-args: |
             APK_MIRROR=${{ vars.APK_MIRROR }}
             TINYPROXY_VERSION=${{ needs.upstream.outputs.tinyproxy }}
-          cache-from: type=gha,scope=tinyproxy
-          cache-to: type=gha,mode=max,scope=tinyproxy
+            VERSION=${{ github.ref_name }}
+            REVISION=${{ github.sha }}
+            BUILD_DATE=${{ steps.builddate.outputs.value }}
+          cache-from: type=gha,scope=image
+          cache-to: type=gha,mode=max,scope=image

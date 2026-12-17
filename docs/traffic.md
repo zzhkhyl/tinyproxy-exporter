@@ -13,17 +13,8 @@
 所以本项目提供两条诚实的替代路径：
 
 1. **请求体字节（部分真实）**：日志里的 `Read request entity of N bytes` 会被累计到 `tinyproxy_log_request_entity_bytes_total`。它只覆盖**带请求体的请求**，不是全部流量。
-2. **接口字节（可选）**：设置 `TINYPROXY_TRAFFIC_INTERFACE` 后读取 `/proc/net/dev`。这组数字只有在 **Exporter 与 tinyproxy 处于同一网络命名空间**时才代表代理流量。做法是把 exporter 服务的 `ports` / `networks` 换成：
+2. **接口字节（可选）**：设置 `TINYPROXY_TRAFFIC_INTERFACE` 后读取 `/proc/net/dev`。合并镜像里的 Exporter 与 tinyproxy 本身就处于同一网络命名空间（同一个容器），所以 `eth0` 的计数就是该容器的真实收发量。注意这组数字也包括 Prometheus 抓取 `9119/metrics`、以及任何进出该容器的其它连接，并不是"纯代理"字节。
 
-   ```yaml
-   services:
-     tinyproxy-exporter:
-       # 删除 ports 与 networks，改为：
-       network_mode: "service:tinyproxy"
-       environment:
-         TINYPROXY_TRAFFIC_INTERFACE: "eth0"
-   ```
-
-   此时 Exporter 复用 tinyproxy 的 netns，`/proc/net/dev` 的计数即该代理容器的真实收发量，端口 `9119` 也由 tinyproxy 容器的 IP 暴露（`9119:9119` 映射需要挪到 tinyproxy 服务上）。
+   在 compose / K8s 清单里取消 `TINYPROXY_TRAFFIC_INTERFACE: "eth0"` 的注释即可（默认关闭）。
 
 未启用时这些指标**直接缺席**，而不是伪造 0。

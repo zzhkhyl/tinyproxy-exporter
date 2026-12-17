@@ -1,4 +1,4 @@
-# push 与 PR 的常规门禁：代码格式、vet、单元测试与部署清单校验。
+# push 与 PR 的常规门禁：代码格式、vet、单元测试、镜像构建冒烟与部署清单校验。
 # 镜像发布见 release.yml。
 name: ci
 
@@ -42,6 +42,44 @@ jobs:
 
       - name: go test
         run: go test -race -count=1 ./...
+
+  # 合并镜像把两个进程塞进一个容器，单测覆盖不到 entrypoint、用户/属主与
+  # apk 包内容，所以每次 PR 都实际构建并做一次冒烟：exporter /metrics 可访问，
+  # 经代理能取到 StatHost 统计页（同时验证 Allow 127.0.0.1 + Docker 网关放行）。
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: build merged image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: tinyproxy-exporter:ci
+
+      - name: smoke test
+        run: |
+          set -euo pipefail
+          docker run -d --name tinyproxy-exporter-ci \
+            -p 18888:8888 -p 19119:9119 tinyproxy-exporter:ci
+          trap 'docker logs tinyproxy-exporter-ci || true; docker rm -f tinyproxy-exporter-ci || true' EXIT
+
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:19119/metrics >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+
+          curl -fsS http://127.0.0.1:19119/metrics | grep -q '^tinyproxy_exporter_build_info'
+          # 统计页请求经代理发出；Host 头必须让 tinyproxy 自己应答。
+          curl -fsS -x http://127.0.0.1:18888 http://tinyproxy.stats/ | grep -q '^tinyproxy_stathost_requests_total'
 
   manifests:
     runs-on: ubuntu-latest
