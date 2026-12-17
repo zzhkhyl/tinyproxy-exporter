@@ -57,7 +57,7 @@
       }
     ]
   },
-  "description": "Tinyproxy overview: statistics page counters, log derived request/error counters and exporter health. Import and pick the Prometheus data source when prompted.",
+  "description": "Tinyproxy 总览：统计页计数器、日志派生的请求/错误计数，以及 Exporter 健康状态。",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -69,7 +69,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "1 when tinyproxy is observable through at least one enabled data source. See tinyproxy_exporter_source_up for per-source detail.",
+      "description": "只要至少一个启用的数据源可观测，值即为 1。各数据源的明细见 tinyproxy_exporter_source_up。",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -81,12 +81,12 @@
                 "0": {
                   "color": "red",
                   "index": 1,
-                  "text": "Unobservable"
+                  "text": "不可观测"
                 },
                 "1": {
                   "color": "green",
                   "index": 0,
-                  "text": "Observable"
+                  "text": "可观测"
                 }
               },
               "type": "value"
@@ -137,12 +137,12 @@
           },
           "editorMode": "code",
           "expr": "tinyproxy_up",
-          "legendFormat": "tinyproxy",
+          "legendFormat": "Tinyproxy 状态",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Tinyproxy",
+      "title": "Tinyproxy 状态",
       "type": "stat"
     },
     {
@@ -150,7 +150,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "StatHost page: num_open. Connections currently being served.",
+      "description": "统计页字段 num_open：当前正在服务的连接数。",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -189,12 +189,12 @@
           },
           "editorMode": "code",
           "expr": "tinyproxy_connections_open",
-          "legendFormat": "open",
+          "legendFormat": "打开连接",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Open connections",
+      "title": "当前连接数",
       "type": "stat"
     },
     {
@@ -202,13 +202,22 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "StatHost page: num_reqs (incremented once per accepted connection) and the log derived client connection counter.",
+      "description": "所选时间范围内统计页 num_reqs 的增量（含 Exporter 自身的统计页抓取）。",
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
-          "unit": "short"
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -221,7 +230,7 @@
       "id": 3,
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
         "reduceOptions": {
@@ -240,13 +249,13 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "tinyproxy_requests_total",
-          "legendFormat": "requests (stat page)",
+          "expr": "sum(increase(tinyproxy_requests_total[$__range]))",
+          "legendFormat": "请求数",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Requests total",
+      "title": "所选时间范围请求总数（统计页）",
       "type": "stat"
     },
     {
@@ -254,13 +263,22 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Request rate from the statistics page counter.",
+      "description": "来自 tinyproxy 日志的每秒请求数，已排除统计页请求（StatHost）和 Exporter 自身抓取。注意包含随后被 Filter 拒绝的请求尝试。",
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
-          "unit": "reqps"
+          "unit": "reqps",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -292,13 +310,13 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum(rate(tinyproxy_requests_total[$__rate_interval]))",
-          "legendFormat": "requests/s",
+          "expr": "sum(rate(tinyproxy_log_requests_total[$__rate_interval]))",
+          "legendFormat": "请求/秒",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Request rate",
+      "title": "业务请求速率（日志）",
       "type": "stat"
     },
     {
@@ -306,13 +324,22 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Log derived: upstream connections established per second.",
+      "description": "日志派生：每秒建立的出站连接数。",
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
-          "unit": "ops"
+          "unit": "ops",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          }
         },
         "overrides": []
       },
@@ -345,12 +372,12 @@
           },
           "editorMode": "code",
           "expr": "sum(rate(tinyproxy_log_established_connections_total[$__rate_interval]))",
-          "legendFormat": "established/s",
+          "legendFormat": "建立连接/秒",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Upstream connections",
+      "title": "出站连接速率",
       "type": "stat"
     },
     {
@@ -358,7 +385,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Log derived: refusals per second, all reasons combined.",
+      "description": "拒绝请求占请求总数的比例（denied / requests），来自日志。绝对拒绝速率见“按原因统计的拒绝速率”。",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -369,15 +396,19 @@
             "steps": [
               {
                 "color": "green",
-                "value": null
+                "value": 0
+              },
+              {
+                "color": "yellow",
+                "value": 0.01
               },
               {
                 "color": "red",
-                "value": 0.0001
+                "value": 0.05
               }
             ]
           },
-          "unit": "ops"
+          "unit": "percentunit"
         },
         "overrides": []
       },
@@ -390,7 +421,7 @@
       "id": 6,
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
         "reduceOptions": {
@@ -409,13 +440,13 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "sum(rate(tinyproxy_log_denied_total[$__rate_interval]))",
-          "legendFormat": "denied/s",
+          "expr": "sum(rate(tinyproxy_log_denied_total[$__rate_interval])) / clamp_min(sum(rate(tinyproxy_log_requests_total[$__rate_interval])), 0.001)",
+          "legendFormat": "拒绝率",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Denials",
+      "title": "拒绝率",
       "type": "stat"
     },
     {
@@ -423,7 +454,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Open client connections over time (gauge, sourced from the StatHost statistics page).",
+      "description": "当前打开的客户端连接数趋势（来自统计页 num_open）。",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -453,7 +484,7 @@
             "lastNotNull"
           ],
           "displayMode": "table",
-          "placement": "bottom",
+          "placement": "right",
           "showLegend": true
         },
         "tooltip": {
@@ -469,12 +500,12 @@
           },
           "editorMode": "code",
           "expr": "tinyproxy_connections_open",
-          "legendFormat": "open connections",
+          "legendFormat": "打开连接",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Open connections",
+      "title": "连接数趋势",
       "type": "timeseries"
     },
     {
@@ -482,7 +513,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Proxied requests per second by HTTP method, parsed from the tinyproxy log. StatHost requests are excluded so the exporter's own scrapes do not show up here.",
+      "description": "按 HTTP 方法统计的每秒代理请求数，来自 tinyproxy 日志。统计页请求（StatHost）已排除，因此 Exporter 自身的抓取不会出现。注意该计数包含随后被 Filter 拒绝的请求尝试。",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -515,7 +546,7 @@
             "lastNotNull"
           ],
           "displayMode": "table",
-          "placement": "bottom",
+          "placement": "right",
           "showLegend": true
         },
         "tooltip": {
@@ -536,7 +567,7 @@
           "refId": "A"
         }
       ],
-      "title": "Requests by method",
+      "title": "按方法统计的请求速率",
       "type": "timeseries"
     },
     {
@@ -544,7 +575,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Top 10 target hosts by request rate. Includes requests later refused by the filter, because the request line is counted before the filter decision; see Top denied hosts for the filter-denied subset. Cardinality is bounded by TINYPROXY_LOG_MAX_HOSTS (default 500), the surplus lands in host=\"__other__\".",
+      "description": "按请求速率排序的目标主机 Top 10。包含随后被 Filter 拒绝的请求，因为请求行先于过滤判定写入日志；被拒绝的子集见“被拒绝最多的目标主机 Top 10”。host 基数受 TINYPROXY_LOG_MAX_HOSTS（默认 500）限制，超出部分归入 host=\"__other__\"。",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -570,10 +601,9 @@
       "options": {
         "legend": {
           "calcs": [
-            "max",
             "lastNotNull"
           ],
-          "displayMode": "table",
+          "displayMode": "list",
           "placement": "right",
           "showLegend": true
         },
@@ -595,7 +625,7 @@
           "refId": "A"
         }
       ],
-      "title": "Top request hosts",
+      "title": "请求最多的目标主机 Top 10",
       "type": "timeseries"
     },
     {
@@ -603,7 +633,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Refusals per second by reason: acl (not allowed), filter (filter file), auth (BasicAuth), connect_port (CONNECT refused), max_clients (MaxClients reached).",
+      "description": "按原因统计的每秒拒绝数：acl（来源不允许）、filter（过滤规则）、auth（BasicAuth）、connect_port（CONNECT 端口拒绝）、max_clients（达到 MaxClients）。",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -636,7 +666,7 @@
             "lastNotNull"
           ],
           "displayMode": "table",
-          "placement": "bottom",
+          "placement": "right",
           "showLegend": true
         },
         "tooltip": {
@@ -657,7 +687,7 @@
           "refId": "A"
         }
       ],
-      "title": "Denials by reason",
+      "title": "按原因统计的拒绝速率",
       "type": "timeseries"
     },
     {
@@ -665,7 +695,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Internal failures reported by tinyproxy and classified by the exporter.",
+      "description": "tinyproxy 报告、由 Exporter 分类的内部错误。",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -695,7 +725,7 @@
             "lastNotNull"
           ],
           "displayMode": "table",
-          "placement": "bottom",
+          "placement": "right",
           "showLegend": true
         },
         "tooltip": {
@@ -716,7 +746,7 @@
           "refId": "A"
         }
       ],
-      "title": "Proxy errors by kind",
+      "title": "按类型统计的代理错误",
       "type": "timeseries"
     },
     {
@@ -724,7 +754,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Connection lifecycle from the log: accepted client connections, upstream connections established and connections closed. During steady state the three should track each other.",
+      "description": "来自日志的连接生命周期：客户端连接被接受、出站连接建立、连接关闭。稳定状态下三者应大致同步。",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -754,7 +784,7 @@
             "lastNotNull"
           ],
           "displayMode": "table",
-          "placement": "bottom",
+          "placement": "right",
           "showLegend": true
         },
         "tooltip": {
@@ -770,7 +800,7 @@
           },
           "editorMode": "code",
           "expr": "sum(rate(tinyproxy_log_client_connections_total[$__rate_interval]))",
-          "legendFormat": "accepted (client)",
+          "legendFormat": "已接受（客户端）",
           "range": true,
           "refId": "A"
         },
@@ -781,7 +811,7 @@
           },
           "editorMode": "code",
           "expr": "sum(rate(tinyproxy_log_established_connections_total[$__rate_interval]))",
-          "legendFormat": "established (upstream)",
+          "legendFormat": "已建立（出站）",
           "range": true,
           "refId": "B"
         },
@@ -792,12 +822,12 @@
           },
           "editorMode": "code",
           "expr": "sum(rate(tinyproxy_log_closed_connections_total[$__rate_interval]))",
-          "legendFormat": "closed",
+          "legendFormat": "已关闭",
           "range": true,
           "refId": "C"
         }
       ],
-      "title": "Connection lifecycle",
+      "title": "连接生命周期",
       "type": "timeseries"
     },
     {
@@ -805,7 +835,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Per data source health. tinyproxy_up aggregates this: 1 as soon as one source is healthy.",
+      "description": "各数据源的健康状态。tinyproxy_up 聚合该指标：只要有一个数据源健康即为 1。",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -817,12 +847,12 @@
                 "0": {
                   "color": "red",
                   "index": 1,
-                  "text": "Down"
+                  "text": "异常"
                 },
                 "1": {
                   "color": "green",
                   "index": 0,
-                  "text": "Up"
+                  "text": "正常"
                 }
               },
               "type": "value"
@@ -878,7 +908,7 @@
           "refId": "A"
         }
       ],
-      "title": "Exporter data sources",
+      "title": "Exporter 数据源状态",
       "type": "stat"
     },
     {
@@ -886,7 +916,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Log parsing throughput and quality. A sustained rise in unrecognized or parse-error lines means tinyproxy changed its log format -- time to extend the exporter.",
+      "description": "日志解析吞吐与质量。未识别行或解析错误持续升高，说明 tinyproxy 日志格式可能变化，需要扩展 Exporter。",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -900,7 +930,40 @@
           },
           "unit": "ops"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "未识别/秒"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "错误/秒"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "解析错误/秒"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.axisLabel",
+                "value": "错误/秒"
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -916,7 +979,7 @@
             "lastNotNull"
           ],
           "displayMode": "table",
-          "placement": "bottom",
+          "placement": "right",
           "showLegend": true
         },
         "tooltip": {
@@ -932,7 +995,7 @@
           },
           "editorMode": "code",
           "expr": "sum(rate(tinyproxy_log_lines_total[$__rate_interval]))",
-          "legendFormat": "lines/s",
+          "legendFormat": "日志行/秒",
           "range": true,
           "refId": "A"
         },
@@ -943,7 +1006,7 @@
           },
           "editorMode": "code",
           "expr": "sum(rate(tinyproxy_log_unrecognized_lines_total[$__rate_interval]))",
-          "legendFormat": "unrecognized/s",
+          "legendFormat": "未识别/秒",
           "range": true,
           "refId": "B"
         },
@@ -954,12 +1017,12 @@
           },
           "editorMode": "code",
           "expr": "sum(rate(tinyproxy_log_parse_errors_total[$__rate_interval]))",
-          "legendFormat": "parse errors/s",
+          "legendFormat": "解析错误/秒",
           "range": true,
           "refId": "C"
         }
       ],
-      "title": "Log parsing health",
+      "title": "日志解析健康度",
       "type": "timeseries"
     },
     {
@@ -967,7 +1030,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Interface level byte rates. Empty unless TINYPROXY_TRAFFIC_INTERFACE is set. Tinyproxy has no byte counters of its own; these only describe proxy traffic when the exporter shares tinyproxy's network namespace. See README, \"Traffic statistics\".",
+      "description": "网卡级字节速率。未设置 TINYPROXY_TRAFFIC_INTERFACE 时为空。tinyproxy 本身没有字节计数，只有 Exporter 与代理共享网络命名空间时，这些数字才描述代理流量。",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -997,7 +1060,7 @@
             "lastNotNull"
           ],
           "displayMode": "table",
-          "placement": "bottom",
+          "placement": "right",
           "showLegend": true
         },
         "tooltip": {
@@ -1013,7 +1076,7 @@
           },
           "editorMode": "code",
           "expr": "sum by (interface) (rate(tinyproxy_traffic_received_bytes_total[$__rate_interval]))",
-          "legendFormat": "{{interface}} received",
+          "legendFormat": "{{interface}} 接收",
           "range": true,
           "refId": "A"
         },
@@ -1024,12 +1087,12 @@
           },
           "editorMode": "code",
           "expr": "sum by (interface) (rate(tinyproxy_traffic_sent_bytes_total[$__rate_interval]))",
-          "legendFormat": "{{interface}} sent",
+          "legendFormat": "{{interface}} 发送",
           "range": true,
           "refId": "B"
         }
       ],
-      "title": "Interface traffic (optional)",
+      "title": "网卡流量（可选）",
       "type": "timeseries"
     },
     {
@@ -1037,7 +1100,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Every numeric field found on the StatHost statistics page, mirrored verbatim. Unknown fields show up here without any exporter change.",
+      "description": "统计页上找到的每个数值字段，原样镜像。未知字段会自动出现，无需修改 Exporter。",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1122,7 +1185,7 @@
           "refId": "A"
         }
       ],
-      "title": "Raw statistics page values",
+      "title": "统计页原始字段",
       "transformations": [
         {
           "id": "organize",
@@ -1130,13 +1193,14 @@
             "excludeByName": {
               "Time": true,
               "__name__": true,
-              "job": true
+              "job": true,
+              "instance": true
             },
             "indexByName": {},
             "renameByName": {
-              "Value": "Value",
-              "instance": "Instance",
-              "metric": "Metric"
+              "Value": "值",
+              "Instance": "实例",
+              "Metric": "指标"
             }
           }
         }
@@ -1148,7 +1212,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Counters reported directly by tinyproxy. bad/denied/refused are cumulative per tinyproxy process; the exporter compensates for restarts so these stay monotonic.",
+      "description": "tinyproxy 直接上报的错误/拒绝计数器每秒增量，以及日志派生的坏请求速率。",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1160,7 +1224,7 @@
             "lineWidth": 2,
             "showPoints": "never"
           },
-          "unit": "short"
+          "unit": "ops"
         },
         "overrides": []
       },
@@ -1177,7 +1241,7 @@
             "lastNotNull"
           ],
           "displayMode": "table",
-          "placement": "bottom",
+          "placement": "right",
           "showLegend": true
         },
         "tooltip": {
@@ -1192,8 +1256,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "tinyproxy_bad_connections_total",
-          "legendFormat": "bad",
+          "expr": "sum(rate(tinyproxy_bad_connections_total[$__rate_interval]))",
+          "legendFormat": "坏连接",
           "range": true,
           "refId": "A"
         },
@@ -1203,8 +1267,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "tinyproxy_denied_connections_total",
-          "legendFormat": "denied",
+          "expr": "sum(rate(tinyproxy_denied_connections_total[$__rate_interval]))",
+          "legendFormat": "被拒绝",
           "range": true,
           "refId": "B"
         },
@@ -1214,8 +1278,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "tinyproxy_refused_connections_total",
-          "legendFormat": "refused (high load)",
+          "expr": "sum(rate(tinyproxy_refused_connections_total[$__rate_interval]))",
+          "legendFormat": "拒绝（高负载）",
           "range": true,
           "refId": "C"
         },
@@ -1225,13 +1289,13 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "editorMode": "code",
-          "expr": "tinyproxy_log_bad_requests_total",
-          "legendFormat": "bad requests (log)",
+          "expr": "sum(rate(tinyproxy_log_bad_requests_total[$__rate_interval]))",
+          "legendFormat": "坏请求（日志）",
           "range": true,
           "refId": "D"
         }
       ],
-      "title": "Error counters",
+      "title": "错误速率",
       "type": "timeseries"
     },
     {
@@ -1239,7 +1303,7 @@
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
       },
-      "description": "Top 10 target hosts by filter-denied request rate. Only filter refusals carry a target host in tinyproxy's log; ACL, auth, CONNECT-port and MaxClients refusals are counted in Denials by reason but cannot be attributed to a host.",
+      "description": "按每秒被拒绝请求数排序的目标主机 Top 10。tinyproxy 日志中只有 Filter 拒绝带目标主机；ACL、auth、CONNECT 端口和 MaxClients 拒绝只计入“按原因统计的拒绝”，无法归属到主机。",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -1265,10 +1329,9 @@
       "options": {
         "legend": {
           "calcs": [
-            "max",
             "lastNotNull"
           ],
-          "displayMode": "table",
+          "displayMode": "list",
           "placement": "right",
           "showLegend": true
         },
@@ -1290,7 +1353,74 @@
           "refId": "A"
         }
       ],
-      "title": "Top denied hosts",
+      "title": "被拒绝最多的目标主机 Top 10",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "各目标主机每秒被允许的请求数（请求尝试减去 Filter 拒绝）。ACL/MaxClients 拒绝没有 host，未扣除。只显示允许数大于 0 的主机；全部被拒绝时面板为空。",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              }
+            ]
+          },
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 44
+      },
+      "id": 19,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "right",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "topk(10, ((sum by (host) (rate(tinyproxy_log_requests_by_host_total[$__rate_interval])) - on(host) sum by (host) (rate(tinyproxy_log_denied_by_host_total{reason=\"filter\"}[$__rate_interval]))) or sum by (host) (rate(tinyproxy_log_requests_by_host_total[$__rate_interval]))) > 0)",
+          "legendFormat": "{{host}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "各主机允许请求 Top 10",
       "type": "timeseries"
     }
   ],
@@ -1311,7 +1441,7 @@
         },
         "hide": 0,
         "includeAll": false,
-        "label": "Data source",
+        "label": "数据源",
         "multi": false,
         "name": "DS_PROMETHEUS",
         "options": [],
@@ -1329,7 +1459,7 @@
   },
   "timepicker": {},
   "timezone": "browser",
-  "title": "Tinyproxy",
+  "title": "Tinyproxy 监控总览",
   "uid": "tinyproxy-overview",
   "version": 1,
   "weekStart": ""
